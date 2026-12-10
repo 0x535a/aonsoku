@@ -14,7 +14,8 @@ use crate::errors::{ApiError, CoordinationError, ErrorCode};
 use crate::identity::{canonicalise_username, normalise_identity_url, is_identity_allowed};
 use crate::server::AppState;
 use crate::storage::repository::{
-    AccountRepository, ChallengeRepository, DeviceRepository, TicketRepository,
+    AccountRepository, ChallengeRepository, DeviceRepository, PreferenceRepository,
+    TicketRepository,
 };
 use crate::storage::tokens::{
     account_lookup_key, generate_refresh_token, hash_refresh_token, new_uuid,
@@ -463,6 +464,14 @@ pub async fn delete_account(
         .delete_account(claims.account_id)
         .await
         .map_err(map_err)?;
+    // The account row is only soft-deleted, so its cascade never runs:
+    // remove the synced preferences (tombstones included) explicitly.
+    state
+        .repos
+        .preferences
+        .delete_for_account(claims.account_id)
+        .await
+        .map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -507,16 +516,4 @@ pub struct RegisterResponse {
     pub refresh_token: String,
     pub expires_in: i64,
     pub history_limit: u32,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_err_returns_correct_status() {
-        let (status, body) = map_err(CoordinationError::not_ready());
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body.code, "not_ready");
-    }
 }

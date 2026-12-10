@@ -2,8 +2,6 @@ import {
   getNativePreferences,
   isNativePreferencesAvailable,
 } from "@/native/preferences/facade";
-import { hasTauriBridge } from "@/utils/desktop";
-import { getTauriInvoke } from "@/utils/tauri";
 
 export const ACCOUNT_RESET_KEY = "aonsoku.account-reset.v1";
 const DATABASES = [
@@ -15,6 +13,7 @@ const DATABASES = [
 ];
 const PRIVATE_PREFERENCES = [
   "pinned_home_store",
+  "album_track_covers_store",
   "player_history",
   "albums-list-artist-id",
   "albums-list-artist-name",
@@ -78,20 +77,6 @@ function deleteDatabase(name: string): Promise<void> {
 export async function finishAccountReset(): Promise<void> {
   const pending = localStorage.getItem(ACCOUNT_RESET_KEY);
   if (!pending) return;
-  if (hasTauriBridge()) {
-    const invoke = getTauriInvoke();
-    if (!invoke) throw new Error("Tauri account cleanup bridge unavailable");
-    // Stop the old account's producers before deleting files or mounting stores.
-    await invoke("desktop_audio_stop");
-    await invoke("media_clear_session");
-    await invoke("desktop_cache_clear_audio_files");
-    const { isMacArtworkAvailable, macArtworkCommand } = await import(
-      "@/native/artwork/tauri"
-    );
-    if (isMacArtworkAvailable()) {
-      await macArtworkCommand("clearVideos", { kind: "all" });
-    }
-  }
   const native = isNativePreferencesAvailable() ? getNativePreferences() : null;
   const localKeys = Array.from(
     { length: localStorage.length },

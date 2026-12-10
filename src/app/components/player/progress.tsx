@@ -1,5 +1,6 @@
 import clsx from "clsx";
-import { RefObject, useMemo } from "react";
+import { RefObject, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ProgressSlider } from "@/app/components/ui/slider";
 import { useAudioSeeking } from "@/app/hooks/use-audio-seeking";
 import {
@@ -7,7 +8,6 @@ import {
   useIsRemoteControlActive,
   usePlayerBufferedProgress,
   usePlayerDuration,
-  usePlayerIsBuffering,
   usePlayerMediaType,
   usePlayerProgress,
 } from "@/store/player.store";
@@ -17,84 +17,94 @@ interface PlayerProgressProps {
   audioRef: RefObject<HTMLAudioElement>;
 }
 
+/**
+ * The wide bar's progress, as on the Mac (MacMiniPlayerProgress): a thin
+ * line along the bottom of the song column, below the artwork. Pointed at,
+ * it thickens, the times show just above it and the artwork and titles
+ * behind them dim under a blur that grows toward the bottom
+ * (`.player-bar-song` and `.player-bar-blur` in index.css).
+ */
 export function PlayerProgress({ audioRef }: PlayerProgressProps) {
+  const { t } = useTranslation();
   const progress = usePlayerProgress();
   const bufferedProgress = usePlayerBufferedProgress();
   const currentDuration = usePlayerDuration();
-  const isBuffering = usePlayerIsBuffering();
   const hasQueueSongs = useHasQueueSongs();
   const { isSong } = usePlayerMediaType();
   const isRemoteActive = useIsRemoteControlActive();
-
-  const isEmpty = isSong && !hasQueueSongs;
+  const [isHovered, setIsHovered] = useState(false);
 
   const { localProgress, isLocalSeeking, handleSeeking, handleSeeked } =
     useAudioSeeking({ audioRef });
 
-  const currentTime = convertSecondsToTime(
-    isLocalSeeking ? localProgress : progress,
-  );
+  const duration = currentDuration ?? 0;
+  const canScrub = !(isSong && !hasQueueSongs) && duration > 0;
+  if (!canScrub) return null;
 
-  const songDuration = useMemo(
-    () => convertSecondsToTime(currentDuration ?? 0),
-    [currentDuration],
-  );
-
-  const isProgressLarge = useMemo(() => {
-    return localProgress >= 3600 || progress >= 3600;
-  }, [localProgress, progress]);
-
-  const isDurationLarge = useMemo(() => {
-    return currentDuration >= 3600;
-  }, [currentDuration]);
+  const position = isLocalSeeking ? localProgress : progress;
+  const isExpanded = isHovered || isLocalSeeking;
 
   return (
-    <div
-      className={clsx(
-        "flex w-full justify-center items-center gap-2",
-        isEmpty && "opacity-50",
-      )}
-    >
-      <small
-        className={clsx(
-          "text-xs text-muted-foreground text-right",
-          isProgressLarge ? "min-w-14" : "min-w-10",
-        )}
-        data-testid="player-current-time"
+    <>
+      <div
+        className="player-bar-blur"
+        data-expanded={isExpanded ? "" : undefined}
+        aria-hidden
       >
-        {currentTime}
-      </small>
-      {!isEmpty ? (
-        <ProgressSlider
-          defaultValue={[0]}
-          value={isLocalSeeking ? [localProgress] : [progress]}
-          max={currentDuration ?? 0}
-          step={1}
-          className="cursor-pointer w-[32rem] before:-top-1.5 before:-bottom-1.5"
-          isBuffering={isBuffering}
-          bufferedProgress={isRemoteActive ? 0 : bufferedProgress}
-          onValueChange={([value]) => handleSeeking(value)}
-          onValueCommit={([value]) => handleSeeked(value)}
-          data-testid="player-progress-slider"
-        />
-      ) : (
-        <ProgressSlider
-          defaultValue={[0]}
-          max={100}
-          step={1}
-          disabled={true}
-          className="cursor-pointer w-[32rem] pointer-events-none before:-top-1.5 before:-bottom-1.5"
-        />
-      )}
-      <small
-        className={clsx(
-          "text-xs text-muted-foreground text-left",
-          isDurationLarge ? "min-w-14" : "min-w-10",
-        )}
-        data-testid="player-duration-time"
+        <div />
+        <div />
+        <div />
+        <div />
+      </div>
+      <div
+        className="absolute inset-x-0 bottom-0 h-3"
+        data-player-progress=""
+        data-expanded={isExpanded ? "" : undefined}
+        data-track-swipe-ignore=""
+        onPointerEnter={() => setIsHovered(true)}
+        onPointerLeave={() => setIsHovered(false)}
       >
-        {songDuration}
-      </small>
-    </div>
+        <div className="absolute inset-x-0 bottom-0 flex flex-col">
+          <div
+            className={clsx(
+              "pointer-events-none flex justify-between gap-1 text-[11px] font-medium leading-none tabular-nums text-foreground/80 transition-opacity duration-150",
+              isExpanded ? "opacity-100" : "opacity-0",
+            )}
+            aria-hidden={!isExpanded}
+          >
+            <span data-testid="player-current-time">
+              {convertSecondsToTime(position)}
+            </span>
+            <span data-testid="player-remaining-time">
+              −{convertSecondsToTime(Math.max(duration - position, 0))}
+            </span>
+          </div>
+          <ProgressSlider
+            defaultValue={[0]}
+            value={[position]}
+            max={duration}
+            step={1}
+            hideThumb
+            aria-label={t("player.tooltips.progress")}
+            className={clsx(
+              "transition-[height] duration-150 ease-out before:hidden",
+              isExpanded ? "h-3.5" : "h-[9px]",
+            )}
+            trackClassName={
+              isExpanded ? "h-2 bg-foreground/20" : "h-0.5 bg-foreground/15"
+            }
+            rangeClassName={
+              isExpanded
+                ? "rounded-none bg-foreground/90"
+                : "rounded-none bg-foreground/65"
+            }
+            bufferedProgress={isRemoteActive ? 0 : bufferedProgress}
+            onValueChange={([value]) => handleSeeking(value)}
+            onValueCommit={([value]) => handleSeeked(value)}
+            data-testid="player-progress-slider"
+          />
+        </div>
+      </div>
+    </>
   );
 }

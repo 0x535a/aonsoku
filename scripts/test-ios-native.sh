@@ -5,6 +5,9 @@ set -euo pipefail
 REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_ROOT="$REPOSITORY_ROOT/ios/AonsokuKit"
 
+bash "$REPOSITORY_ROOT/scripts/build-core-bundle.sh"
+
+bash "$REPOSITORY_ROOT/scripts/fetch-quickjs-ng.sh"
 bash "$REPOSITORY_ROOT/scripts/build-ios-tailscale.sh"
 
 simulator_id="${IOS_SIMULATOR_ID:-}"

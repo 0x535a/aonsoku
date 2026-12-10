@@ -1,3 +1,4 @@
+import AonsokuCoreGenerated
 import Foundation
 import Perception
 
@@ -78,101 +79,162 @@ public final class CoordinationStore: RemotePlaybackSource {
     public private(set) var state = CoordinationState()
     public private(set) var groups = DeviceGroups()
     public private(set) var handoffStatus = HandoffStatus.idle
-    public private(set) var remoteNowPlaying: RemoteNowPlaying?
+    public private(set) var remoteNowPlaying: RemoteNowPlaying? {
+        didSet {
+            guard oldValue != remoteNowPlaying else { return }
+            remoteSystemMedia.update(remoteNowPlaying) { [weak self] id, command in
+                guard let self, remoteNowPlaying?.deviceId == id else { return }
+                do { try await send(command) }
+                catch { if !Task.isCancelled { toasts?.show(error: error) } }
+            }
+        }
+    }
 
-    @PerceptionIgnored public let service: CoordinationService
     @PerceptionIgnored public let repository: LibraryRepository
     @PerceptionIgnored public weak var toasts: ToastCenter?
-    @PerceptionIgnored private var observation: CoordinationObservation?
+    @PerceptionIgnored var coreCoordination: @Sendable () async throws -> CoordinationClient = { throw coordinationCoreUnavailable }
+    @PerceptionIgnored var corePlayback: @Sendable () async throws -> PlaybackClient = { throw coordinationCoreUnavailable }
+    @PerceptionIgnored var coreSession: @Sendable () async throws -> SessionClient = { throw coordinationCoreUnavailable }
+    @PerceptionIgnored var importLegacyConfig: (@MainActor (AccountScope) async throws -> CoordinationConnectInput?)?
+    @PerceptionIgnored private var coreConfigKey: String?
+    @PerceptionIgnored private var coreControlTask: Task<Void, Never>?
+    @PerceptionIgnored private var coreSnapshotTask: Task<Void, Never>?
+    @PerceptionIgnored private var coreSnapshotRevision = 0
+    @PerceptionIgnored private var coreClient: CoordinationClient?
+    @PerceptionIgnored weak var player: PlayerStore?
+    @PerceptionIgnored var preferences: PreferencesService?
+    @PerceptionIgnored private var coreTasks: [Task<Void, Never>] = []
+    @PerceptionIgnored private var coreConnectionTask: Task<Void, Never>?
+    @PerceptionIgnored private var coreInput: CoordinationConnectInput?
+    @PerceptionIgnored private var transactionId: String?
+    @PerceptionIgnored private var rollbackSnapshot: PlaybackSnapshot?
+    @PerceptionIgnored private var preparedSongs: [AonsokuCoreGenerated.QueueSong]?
+    @PerceptionIgnored private var restoreRadio: (@MainActor () -> Void)?
+    @PerceptionIgnored private lazy var remoteSystemMedia = RemoteSystemMediaProjection()
+
+
     @PerceptionIgnored private var songCache: [String: Song] = [:]
+    /// Song ids being fetched, so that a snapshot arriving meanwhile does not
+    /// ask for them again.
+    @PerceptionIgnored private var resolvingSongIds: Set<String> = []
     @PerceptionIgnored private var rebuildGeneration = 0
     @PerceptionIgnored private var observationGeneration = 0
 
-    public init(service: CoordinationService, repository: LibraryRepository) {
-        self.service = service
+    public init(repository: LibraryRepository) {
         self.repository = repository
+    }
+
+    deinit {
+        coreTasks.forEach { $0.cancel() }
+        coreConnectionTask?.cancel()
+        coreControlTask?.cancel()
+        coreSnapshotTask?.cancel()
     }
 
     public var isRegistered: Bool { state.isRegistered }
     public var controlledDeviceId: String? { state.controlledDeviceId }
 
-    /// Observes the service and connects when this device is registered.
+    /// Observes the core and connects when this device is registered.
     /// Call after sign-in.
     public func start() {
-        guard observation == nil else { return }
-        observationGeneration += 1
-        let generation = observationGeneration
-        observation = service.observe { [weak self] event in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.observation != nil,
-                      self.observationGeneration == generation else { return }
-                self.handle(event)
-            }
-        }
-        service.start()
+        guard coreTasks.isEmpty else { return }
+        startCore(coordination: coreCoordination, playback: corePlayback)
     }
 
     /// Stops observing and disconnects (sign-out).
     public func stop() {
         observationGeneration += 1
-        observation?.cancel()
-        observation = nil
-        if controlledDeviceId != nil {
-            service.endControlSession()
+        coreTasks.forEach { $0.cancel() }
+        coreTasks.removeAll()
+        coreConnectionTask?.cancel()
+        coreConnectionTask = nil
+        coreControlTask?.cancel()
+        coreControlTask = nil
+        coreSnapshotTask?.cancel()
+        coreSnapshotTask = nil
+        if let client = coreClient {
+            coreConnectionTask = Task { try? await client.disconnect() }
         }
+        coreClient = nil
+        coreConfigKey = nil
+        clearCoreHandoff()
+        coreInput = nil
         rebuildGeneration += 1
         songCache.removeAll()
+        resolvingSongIds.removeAll()
         state = CoordinationState()
         groups = DeviceGroups()
         handoffStatus = .idle
         remoteNowPlaying = nil
-        service.disconnect()
     }
 
     // MARK: Connection
 
     /// Registers this device with the coordination server and connects.
     public func connect(serverUrl: String, identityUrl: String, deviceName: String) async throws {
-        let config = CoordinationConfig(serverUrl: serverUrl, identityUrl: identityUrl)
-        service.saveConfig(config)
-        try await service.connect(config: config, deviceName: deviceName)
+        let input = CoordinationConnectInput(deviceName: deviceName, identityUrl: identityUrl,
+                                             platform: PlatformDevice.coordinationPlatform, serverUrl: serverUrl)
+        let generation = observationGeneration
+        let client = try await coreCoordination()
+        let key = try await coordinationConfigKey()
+        guard generation == observationGeneration else { throw CancellationError() }
+        coreInput = input
+        coreConfigKey = key
+        try await client.connect(input)
+        guard generation == observationGeneration else { throw CancellationError() }
+        if let key { try preferences?.setJSON(input, for: key) }
+        state.config = .init(serverUrl: serverUrl, identityUrl: identityUrl)
     }
 
     public func disconnect() {
         stopControlling(showToast: false)
         // A handoff cannot finish once the connection is gone.
         handoffStatus = .idle
-        service.disconnect()
+        coreConnectionTask?.cancel()
+        let id = transactionId
+        coreConnectionTask = Task {
+            guard let client = try? await coreCoordination(), !Task.isCancelled else { return }
+            if let id { try? await client.cancelHandoff(.init(transactionId: id)) }
+            try? await client.disconnect()
+        }
     }
 
     public func reconnect() async {
-        await service.reconnect()
+        guard let coreInput else { return }
+        await coreConnectionTask?.value
+        try? await coreCoordination().connect(coreInput)
     }
+
     /// Unregisters this device and clears its tokens.
     public func forgetDevice() async {
         stopControlling(showToast: false)
-        await service.forgetCurrentDevice()
+        do {
+            try await coreCoordination().forgetDevice()
+            forgetCoreConfig()
+        } catch { toasts?.show(error: error) }
     }
+
     /// Deletes the coordination account and all its devices.
     public func deleteAccount() async throws {
         stopControlling(showToast: false)
-        try await service.deleteAccount()
+        try await coreCoordination().deleteAccount()
+        forgetCoreConfig()
     }
 
     // MARK: Devices
 
     public func refreshDevices() async throws {
-        try await service.refreshDevices()
-        service.requestSnapshots()
+        try await coreCoordination().refreshDevices()
+        state.lastSyncAt = Date()
     }
 
     public func rename(deviceId: String, name: String) async throws {
-        try await service.renameDevice(id: deviceId, name: name)
+        try await coreCoordination().renameDevice(.init(deviceId: deviceId, rpcName: name))
     }
 
     public func revoke(deviceId: String) async throws {
-        try await service.revokeDevice(id: deviceId)
+        try await coreCoordination().revokeDevice(.init(deviceId: deviceId))
+        if deviceId == state.deviceId { forgetCoreConfig() }
     }
 
     // MARK: Remote control
@@ -183,11 +245,10 @@ public final class CoordinationStore: RemotePlaybackSource {
               let device = state.devices.first(where: { $0.id == deviceId }),
               device.revokedAt == nil,
               state.deviceSnapshots[deviceId]?.isOnline == true else { return }
-        if controlledDeviceId != nil {
-            service.endControlSession()
-        }
-        service.beginControlSession(targetDeviceId: deviceId)
-        service.requestSnapshots()
+        var next = state
+        next.controlledDeviceId = deviceId
+        apply(next)
+        sendCoreControl(deviceId)
         toasts?.success(
             "settings.crossDevice.toast.remoteControlSuccess",
             ["name": device.name]
@@ -199,14 +260,17 @@ public final class CoordinationStore: RemotePlaybackSource {
     }
 
     public func send(_ command: CoordinationRemoteCommand) async throws {
-        let result = try await service.sendActiveControlCommand(command)
-        try Self.requireSuccessfulCommand(result)
+        guard let id = controlledDeviceId, let snapshot = state.deviceSnapshots[id], snapshot.isOnline else {
+            throw CoordinationError(code: "not_connected", reason: "The controlled device is offline")
+        }
+        await coreControlTask?.value
+        try Task.checkCancellation()
+        guard controlledDeviceId == id else { throw CancellationError() }
+        try await coreCoordination().sendCommand(.init(command: command.coreCommand,
+            expectedGeneration: Int64(snapshot.generation), targetDeviceId: id))
     }
 
-    static func requireSuccessfulCommand(_ result: CoordinationCommandResult) throws {
-        guard case let .error(code, reason) = result else { return }
-        throw CoordinationError(code: code, reason: reason)
-    }
+    fileprivate static var coreUnavailable: CoordinationError { coordinationCoreUnavailable }
 
     // MARK: Handoff
 
@@ -216,7 +280,11 @@ public final class CoordinationStore: RemotePlaybackSource {
         handoffStatus = .inProgress(deviceName: deviceName)
         toasts?.show(.key("settings.crossDevice.toast.preparingRelay"))
         do {
-            try service.requestHandoffCandidateFromCache(sourceDeviceId: deviceId)
+            guard let snapshot = state.deviceSnapshots[deviceId] else {
+                throw CoordinationError(code: "not_found", reason: "No playback snapshot")
+            }
+            try await coreCoordination().requestHandoff(.init(expectedGeneration: Int64(snapshot.generation),
+                expectedSnapshotRevision: Int64(snapshot.snapshotRevision), sourceDeviceId: deviceId))
         } catch {
             let code = (error as? CoordinationError)?.code ?? error.localizedDescription
             handoffStatus = .failed(code: code)
@@ -261,19 +329,36 @@ public final class CoordinationStore: RemotePlaybackSource {
         state = newState
         rebuildGeneration += 1
         let generation = rebuildGeneration
-        let ids = Set(newState.deviceSnapshots.values.map(\.snapshot.songId))
-            .union(newState.deviceSnapshots.values.flatMap(\.snapshot.contextQueue))
-            .union(newState.deviceSnapshots.values.flatMap(\.snapshot.userQueue))
         rebuildGroups(state: newState, generation: generation)
 
-        let unresolved = ids.filter { songCache[$0] == nil }
+        // What each device plays first, so that its card fills in at once,
+        // then the queues, which only the remote queue shows.
+        let snapshots = newState.deviceSnapshots.values
+        let current = Set(snapshots.map(\.snapshot.songId)).subtracting([""])
+        let queued = Set(snapshots.flatMap { $0.snapshot.contextQueue + $0.snapshot.userQueue })
+            .subtracting(current)
+        resolveSongs(current)
+        resolveSongs(queued)
+    }
+
+    /// Fetches the songs not known yet and rebuilds the groups from the
+    /// latest state. A fetch is kept whatever arrives meanwhile: snapshots
+    /// come every few seconds, and dropping the songs fetched for an older
+    /// one left the cards waiting until the snapshots paused.
+    private func resolveSongs(_ ids: Set<String>) {
+        let unresolved = ids.filter { songCache[$0] == nil && !resolvingSongIds.contains($0) }
         guard !unresolved.isEmpty else { return }
+        resolvingSongIds.formUnion(unresolved)
+        let session = observationGeneration
         Task { @MainActor [weak self] in
             guard let self else { return }
             let songs = (try? await repository.songs(ids: Array(unresolved))) ?? []
-            guard rebuildGeneration == generation else { return }
+            // Signed out or restarted meanwhile: these belong to another session.
+            guard observationGeneration == session else { return }
+            resolvingSongIds.subtract(unresolved)
+            guard !songs.isEmpty else { return }
             for song in songs { songCache[song.id] = song }
-            rebuildGroups(state: state, generation: generation)
+            rebuildGroups(state: state, generation: rebuildGeneration)
         }
     }
 
@@ -285,7 +370,7 @@ public final class CoordinationStore: RemotePlaybackSource {
             devices.insert(CoordinationDevice(
                 id: deviceId,
                 name: "This device",
-                platform: "ios"
+                platform: PlatformDevice.coordinationPlatform
             ), at: 0)
         }
 
@@ -352,7 +437,8 @@ public final class CoordinationStore: RemotePlaybackSource {
             clock: PlaybackClock(
                 position: snapshot.progressSeconds,
                 duration: snapshot.durationSeconds,
-                rate: snapshot.isPlaying ? 1 : 0,
+                // A device that waits for audio stands still until it reports.
+                rate: snapshot.isPlaying && !snapshot.isWaiting ? 1 : 0,
                 sampledAt: sampledAt
             ),
             isShuffleActive: snapshot.shuffle,
@@ -408,10 +494,356 @@ public final class CoordinationStore: RemotePlaybackSource {
     private func stopControlling(showToast: Bool) {
         guard controlledDeviceId != nil || remoteNowPlaying != nil else { return }
         state.controlledDeviceId = nil
-        service.endControlSession()
+        sendCoreControl(nil)
         remoteNowPlaying = nil
         if showToast {
             toasts?.show(.key("settings.crossDevice.toast.exitRemoteControl"))
         }
     }
 }
+
+extension CoordinationStore {
+    private func startCore(
+        coordination: @escaping @Sendable () async throws -> CoordinationClient,
+        playback: @escaping @Sendable () async throws -> PlaybackClient
+    ) {
+        observationGeneration += 1
+        coreTasks = [
+            Task { [weak self] in
+                do {
+                    let client = try await coordination()
+                    for try await value in client.watchState() {
+                        guard !Task.isCancelled, let self else { break }
+                        applyCoreCoordination(value)
+                    }
+                } catch {
+                    if !Task.isCancelled { self?.toasts?.show(error: error) }
+                }
+            },
+            Task { [weak self] in
+                do {
+                    let coordination = try await coordination()
+                    let playback = try await playback()
+                    let events = coordination.watchEvents()
+                    if let self { try await self.restoreCoreCoordination(on: coordination) }
+                    for try await event in events {
+                        guard !Task.isCancelled, let self else { break }
+                        await handleCoreEvent(event, coordination: coordination, playback: playback)
+                    }
+                } catch {
+                    if !Task.isCancelled { self?.toasts?.show(error: error) }
+                }
+            },
+            Task { [weak self] in
+                do {
+                    let coordination = try await coordination()
+                    let playback = try await playback()
+                    for try await value in playback.watchState() {
+                        guard !Task.isCancelled, let self else { break }
+                        await updateCoreSnapshot(
+                            coordination: coordination, playback: playback, hasSong: value.currentSong != nil
+                        )
+                    }
+                } catch {
+                    if !Task.isCancelled { self?.toasts?.show(error: error) }
+                }
+            },
+        ]
+    }
+
+    private func applyCoreCoordination(_ value: AonsokuCoreGenerated.CoordinationState) {
+        let devices = value.devices.map {
+            CoordinationDevice(id: $0.id, name: $0.rpcName, platform: $0.platform, clientVersion: $0.clientVersion,
+                capabilities: Int($0.capabilities), createdAt: $0.createdAt, lastOnlineAt: $0.lastOnlineAt,
+                revokedAt: $0.revokedAt, historySyncCursor: Int($0.historySyncCursor),
+                legacyHistoryImported: $0.legacyHistoryImported, isControlling: $0.isControlling ?? false)
+        }
+        let projections = value.deviceSnapshots.mapValues {
+            CoordinationDeviceSnapshot(deviceId: $0.deviceId, snapshot: .init(core: $0.snapshot),
+                isOnline: $0.isOnline, generation: Int($0.generation), snapshotRevision: Int($0.snapshotRevision),
+                serverTime: Date().timeIntervalSince1970, lastConfirmedAt: $0.lastConfirmedAt)
+        }
+        let previous = state
+        let config = coreInput.flatMap { input in
+            input.identityUrl.map { CoordinationConfig(serverUrl: input.serverUrl, identityUrl: $0) }
+        }
+        let connected = value.connectionState == .connected
+        apply(.init(connectionState: .init(rawValue: value.connectionState.rawValue) ?? .disconnected,
+            config: config, deviceId: value.deviceId, accountId: value.accountId, devices: devices,
+            deviceSnapshots: projections, controlledDeviceId: connected ? previous.controlledDeviceId : nil,
+            lastSyncAt: devices != previous.devices ? Date() : previous.lastSyncAt,
+            lastError: value.lastError.map { CoordinationError(code: $0.rawValue, reason: $0.rawValue) }))
+        if connected, !previous.isConnected {
+            coreSnapshotTask?.cancel()
+            coreSnapshotTask = Task { [weak self] in
+                guard let self, let playback = try? await corePlayback(),
+                      let coordination = try? await coreCoordination() else { return }
+                await updateCoreSnapshot(coordination: coordination, playback: playback)
+            }
+        }
+    }
+
+    /// Publishes this device's playback, or withdraws it when there is
+    /// nothing to share: no song, radio, or a queue that holds a Companion
+    /// preview. Previews stay on this device, so it cannot be handed off or
+    /// controlled until its queue is library-only again; the core's export
+    /// is null meanwhile.
+    private func updateCoreSnapshot(
+        coordination: CoordinationClient, playback: PlaybackClient, hasSong: Bool? = nil
+    ) async {
+        guard !Task.isCancelled else { return }
+        coreSnapshotRevision += 1
+        let revision = coreSnapshotRevision
+        if hasSong == false || player?.radio != nil {
+            try? await coordination.withdrawSnapshot()
+            return
+        }
+        guard state.isConnected, transactionId == nil else {
+            // Offline too, so a reconnect never sends the last library snapshot.
+            if transactionId == nil, player?.holdsCompanionPreview == true {
+                try? await coordination.withdrawSnapshot()
+            }
+            return
+        }
+        do {
+            let snapshot = try await playback.exportHandoffSnapshot()
+            // The connection and playback observers can overlap while exporting.
+            guard revision == coreSnapshotRevision, !Task.isCancelled, transactionId == nil else { return }
+            // A null export is also transient while a song loads. The player's
+            // mirror of the queue can lag behind the core, so a null export
+            // asks the core's queue whether it holds a preview.
+            var holdsPreview = snapshot?.holdsCompanionPreview ?? (player?.holdsCompanionPreview == true)
+            if snapshot == nil, !holdsPreview, let queue = try? await player?.coreQueue().getState() {
+                guard revision == coreSnapshotRevision, !Task.isCancelled, transactionId == nil else { return }
+                holdsPreview = queue.holdsCompanionPreview
+            }
+            if let snapshot, player?.radio == nil, !holdsPreview {
+                try await coordination.publishSnapshot(snapshot)
+            } else if hasSong == nil || player?.radio != nil || holdsPreview {
+                try await coordination.withdrawSnapshot()
+            }
+        } catch {
+            // A handoff or reconnect can reject a concurrent publication.
+        }
+    }
+
+    private func handleCoreEvent(_ event: AonsokuCoreGenerated.CoordinationEvent,
+                                 coordination: CoordinationClient, playback: PlaybackClient) async {
+        switch event {
+        case .remoteCommand(let command, let messageId, _):
+            var succeeded = false
+            do {
+                guard let player else { throw CoreHostFailure(.other) }
+                try await player.executeCoreRemote(command, playback: playback)
+                succeeded = true
+            } catch {}
+            if !Task.isCancelled {
+                try? await coordination.acknowledgeCommand(.init(messageId: messageId, succeeded: succeeded))
+            }
+        case .handoffPrepared(_, let role, let snapshot, let id):
+            transactionId = id
+            do {
+                rollbackSnapshot = try await playback.exportHandoffSnapshot()
+                if role == .source {
+                    // A queue with a Companion preview never leaves this device.
+                    guard player?.holdsCompanionPreview != true else { throw CoreHostFailure(.other) }
+                    try await playback.pause()
+                    guard let relinquished = try await playback.exportHandoffSnapshot(),
+                          !relinquished.holdsCompanionPreview else { throw CoreHostFailure(.other) }
+                    try await coordination.relinquish(.init(snapshot: relinquished, transactionId: id))
+                } else {
+                    guard let player else { throw CoreHostFailure(.other) }
+                    let songs = try await player.coreSongs(ids: snapshot.songIds)
+                    try Task.checkCancellation()
+                    restoreRadio = player.beginCoreSongPlayback()
+                    preparedSongs = songs
+                    try await playback.applyHandoffSnapshot(.init(prepare: true, snapshot: snapshot, songs: songs))
+                    try Task.checkCancellation()
+                    guard transactionId == id else { return }
+                    try await coordination.targetReady(.init(autoplay: snapshot.isPlaying, transactionId: id))
+                }
+            } catch {
+                if !Task.isCancelled {
+                    if preparedSongs != nil { await rollbackCoreHandoff(id: id, playback: playback) }
+                    try? await coordination.cancelHandoff(.init(transactionId: id))
+                }
+            }
+        case .handoffCommitted(let autoplay, let generation, let snapshot, let id):
+            do {
+                guard let player else { throw CoreHostFailure(.other) }
+                if transactionId == nil {
+                    transactionId = id
+                    rollbackSnapshot = try await playback.exportHandoffSnapshot()
+                }
+                guard transactionId == id else { return }
+                let songs: [AonsokuCoreGenerated.QueueSong]
+                if let preparedSongs, Set(snapshot.songIds).isSubset(of: Set(preparedSongs.map(\.id))) {
+                    songs = preparedSongs
+                } else {
+                    songs = try await player.coreSongs(ids: snapshot.songIds)
+                }
+                try Task.checkCancellation()
+                let previousRadio = player.beginCoreSongPlayback()
+                if let previousRadio { restoreRadio = previousRadio }
+                preparedSongs = songs
+                try await playback.applyCommittedHandoffSnapshot(.init(autoplay: autoplay, generation: generation,
+                    snapshot: snapshot, songs: songs))
+                stopControlling(showToast: false)
+                handle(.handoffCommitted(transactionId: id, snapshot: .init(core: snapshot), newGeneration: Int(generation)))
+            } catch {
+                if !Task.isCancelled {
+                    await rollbackCoreHandoff(id: id, playback: playback)
+                    handle(.handoffFailed(transactionId: id, code: error.localizedDescription))
+                }
+            }
+            clearCoreHandoff()
+        case .handoffFailed(let code, let snapshot, let id):
+            if let activeId = id ?? transactionId {
+                await rollbackCoreHandoff(id: activeId, playback: playback, fallback: snapshot)
+            }
+            guard !Task.isCancelled else { return }
+            handle(.handoffFailed(transactionId: id, code: code.rawValue))
+        case .sessionSuperseded(let generation, let device):
+            clearCoreHandoff()
+            handle(.sessionSuperseded(supersededGeneration: Int(generation), transferredToDevice: device))
+        case .deviceRevoked:
+            clearCoreHandoff()
+            forgetCoreConfig()
+            stopControlling(showToast: false)
+        }
+    }
+
+    private func rollbackCoreHandoff(id: String, playback: PlaybackClient, fallback: PlaybackSnapshot? = nil) async {
+        guard transactionId == id, !Task.isCancelled else { return }
+        let snapshot = rollbackSnapshot ?? (preparedSongs == nil ? fallback : nil)
+        let restoreRadio = self.restoreRadio
+        let reset = preparedSongs != nil
+        clearCoreHandoff()
+        do {
+            if let snapshot, restoreRadio == nil, let player {
+                let songs = try await player.coreSongs(ids: snapshot.songIds)
+                try await playback.applyHandoffSnapshot(.init(snapshot: snapshot, songs: songs))
+            } else if reset {
+                try await playback.clear()
+            }
+        } catch {
+            guard reset, (try? await playback.clear()) != nil else { return }
+        }
+        if !Task.isCancelled { restoreRadio?() }
+    }
+
+    private func coreAccount() async throws -> AccountScope? {
+        guard case .signedIn(let session) = try await coreSession().getState() else { return nil }
+        return session.account
+    }
+
+    private func coordinationConfigKey() async throws -> String? {
+        try await coreAccount().map(Self.configKey(for:))
+    }
+
+    private static func configKey(for account: AccountScope) throws -> String {
+        let data = try JSONEncoder().encode([account.primaryServerUrl, account.username])
+        return "coordination.core-config.v1." + data.base64EncodedString()
+    }
+
+    private func restoreCoreCoordination(on client: CoordinationClient) async throws {
+        let account = try await coreAccount()
+        try Task.checkCancellation()
+        coreClient = client
+        guard let account, coreInput == nil else { return }
+        let key = try Self.configKey(for: account)
+        let input: CoordinationConnectInput?
+        if let saved = preferences?.getJSON(key, as: CoordinationConnectInput.self) {
+            input = saved
+        } else {
+            input = try await importLegacyConfig?(account)
+            if let input { try preferences?.setJSON(input, for: key) }
+        }
+        try Task.checkCancellation()
+        if let input, coreInput == nil {
+            coreConfigKey = key
+            coreInput = input
+            try await client.connect(input)
+        }
+    }
+
+    private func forgetCoreConfig() {
+        if let coreConfigKey { preferences?.remove(coreConfigKey) }
+        coreInput = nil
+        state.config = nil
+    }
+
+    private func sendCoreControl(_ deviceId: String?) {
+        guard let coreClient else { return }
+        let previous = coreControlTask
+        let generation = observationGeneration
+        coreControlTask = Task { [weak self] in
+            await previous?.value
+            guard self?.observationGeneration == generation, !Task.isCancelled else { return }
+            do {
+                try await coreClient.controlDevice(.init(targetDeviceId: deviceId))
+            } catch {
+                if deviceId != nil, self?.controlledDeviceId == deviceId {
+                    self?.stopControlling(showToast: false)
+                    self?.toasts?.show(error: error)
+                }
+            }
+        }
+    }
+
+    private func clearCoreHandoff() {
+        transactionId = nil
+        rollbackSnapshot = nil
+        preparedSongs = nil
+        restoreRadio = nil
+    }
+}
+
+private extension PlaybackSnapshot {
+    var songIds: [String] { Array(Set([songId] + contextQueue + userQueue + restorePrevious)).sorted() }
+
+    var holdsCompanionPreview: Bool { songIds.contains { CompanionPreviewSong.isPreviewId($0) } }
+}
+
+private extension CoordinationPlaybackSnapshot {
+    init(core: PlaybackSnapshot) {
+        self.init(sessionId: core.sessionId, logicalPlaybackSessionId: core.logicalPlaybackSessionId,
+            mediaKind: core.mediaKind.rawValue, songId: core.songId, progressSeconds: core.progressSeconds,
+            durationSeconds: core.durationSeconds, isPlaying: core.isPlaying,
+            isWaiting: core.isPlaying && core.isWaiting == true, sampledAt: core.sampledAt,
+            contextQueue: core.contextQueue, contextIndex: core.contextIndex.map(Int.init), sourceId: core.sourceId,
+            sourceName: core.sourceName, userQueue: core.userQueue, inUserQueue: core.inUserQueue,
+            restorePrevious: core.restorePrevious, shuffle: core.shuffle,
+            repeatMode: .init(rawValue: core.rpcRepeat.rawValue) ?? .off, volume: core.volume,
+            accumulatedPlaySeconds: core.accumulatedPlaySeconds, historyWritten: core.historyWritten,
+            nowPlayingSent: core.nowPlayingSent, scrobbleSent: core.scrobbleSent)
+    }
+}
+
+private extension CoordinationRemoteCommand {
+    var coreCommand: RemoteCommand {
+        switch self {
+        case .play: .play
+        case .pause: .pause
+        case .togglePlayPause: .togglePlayPause
+        case .next: .next
+        case .previous: .previous
+        case .seek(let seconds): .seek(seconds: seconds)
+        case .setVolume(let volume): .setVolume(volume: volume)
+        case .setShuffle(let enabled): .setShuffle(enabled: enabled)
+        case .setRepeat(let mode): .setRepeat(mode: .init(rawValue: mode.rawValue) ?? .off)
+        case .toggleLike: .toggleLike
+        case .playSong(let id): .playSong(songId: id)
+        case .playAlbum(let id, let index, let shuffle): .playAlbum(albumId: id, index: index.map(Int64.init), shuffle: shuffle)
+        case .playPlaylist(let id, let index, let shuffle): .playPlaylist(index: index.map(Int64.init), playlistId: id, shuffle: shuffle)
+        case .addToQueueNext(let ids): .addToQueueNext(songIds: ids)
+        case .addToQueueLast(let ids): .addToQueueLast(songIds: ids)
+        case .removeFromQueue(let ids): .removeFromQueue(songIds: ids)
+        case .reorderQueue(let from, let to): .reorderQueue(from: Int64(from), to: Int64(to))
+        case .clearQueue: .clearQueue
+        case .playAtIndex(let ids, let index): .playAtIndex(index: Int64(index), songIds: ids)
+        }
+    }
+}
+
+private let coordinationCoreUnavailable = CoordinationError(code: "not_connected", reason: "The core is not running")

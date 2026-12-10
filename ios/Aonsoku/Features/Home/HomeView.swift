@@ -1,6 +1,9 @@
 import AonsokuKit
 import Perception
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Home, laid out like the web's: what other devices are playing, the
 /// featured album carousel, the albums and playlists the user pinned, then
@@ -13,45 +16,68 @@ struct HomeView: View {
     @Environment(LibrarySyncStore.self) private var sync
     @Environment(Localizer.self) private var t
 
+    /// When Home last reloaded everything, and the pins it last refreshed,
+    /// so that coming back to it, as when a page pushed over it closes,
+    /// does not reload everything while that page goes.
+    @State private var lastRefresh: Date?
+    @State private var refreshedPins: [PinnedItem]?
+
+    /// How often Home reloads Recently Played while it shows, as the web does.
+    private static let refreshInterval: TimeInterval = 120
+
     var body: some View {
         WithPerceptionTracking {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                    OtherDevicesSection()
-                    Group {
-                        if !home.hasCarousel, isLoading {
-                            HomeSkeleton(showCarousel: true, shelfCount: 0)
-                        } else if !home.carousel.isEmpty {
-                            FeaturedCarousel(albums: home.carousel)
-                        }
-                        if !pinned.resolved.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                SectionHeader(title: t("home.pinned"))
-                                    .pageMargins()
-                                HomeShelf(items: pinned.resolved) { content in
-                                    WithPerceptionTracking {
-                                        switch content {
-                                        case let .album(album):
-                                            AlbumTile(album: album)
-                                        case let .playlist(playlist):
-                                            PlaylistTile(playlist: playlist)
+            AppPageScroll {
+                VStack(alignment: .leading, spacing: 0) {
+                    #if os(macOS)
+                    Text(t("sidebar.home"))
+                        .displayFont(.largeTitle)
+                        .lineLimit(1)
+                        .pageMargins()
+                        .padding(.top, 4)
+                        .padding(.bottom, 14)
+                        .accessibilityAddTraits(.isHeader)
+                    #endif
+                    LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                        OtherDevicesSection()
+                        Group {
+                            if !home.hasCarousel, isLoading {
+                                HomeSkeleton(showCarousel: true, shelfCount: 0)
+                            } else if !home.carousel.isEmpty {
+                                FeaturedCarousel(albums: home.carousel)
+                            }
+                            if !pinned.resolved.isEmpty {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    SectionHeader(title: t("home.pinned"))
+                                        .pageMargins()
+                                    HomeShelf(items: pinned.resolved) { content in
+                                        WithPerceptionTracking {
+                                            switch content {
+                                            case let .album(album):
+                                                AlbumTile(album: album)
+                                            case let .playlist(playlist):
+                                                PlaylistTile(playlist: playlist)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        ForEach(HomeSection.allCases) { section in
-                            WithPerceptionTracking {
-                                let albums = home.albums(in: section)
-                                if home.sections[section] == nil, isLoading {
-                                    HomeSkeleton(showCarousel: false, shelfCount: 1)
-                                } else if !albums.isEmpty {
-                                    VStack(alignment: .leading, spacing: 12) {
-                                        SectionHeader(title: t(section.titleKey), route: .albums(section.listFilter))
+                            ForEach(HomeSection.allCases) { section in
+                                WithPerceptionTracking {
+                                    let albums = home.albums(in: section)
+                                    if home.sections[section] == nil, isLoading {
+                                        HomeSkeleton(showCarousel: false, shelfCount: 1)
+                                    } else if !albums.isEmpty {
+                                        VStack(alignment: .leading, spacing: 12) {
+                                            SectionHeader(
+                                                title: t(section.titleKey),
+                                                route: .albums(AlbumListQuery(filter: section.listFilter))
+                                            )
                                             .pageMargins()
-                                        HomeShelf(items: albums) { album in
-                                            WithPerceptionTracking {
-                                                AlbumTile(album: album)
+                                            HomeShelf(items: albums) { album in
+                                                WithPerceptionTracking {
+                                                    AlbumTile(album: album)
+                                                }
                                             }
                                         }
                                     }
@@ -59,15 +85,19 @@ struct HomeView: View {
                             }
                         }
                     }
+                    #if !os(macOS)
+                    .padding(.top, 8)
+                    #endif
                 }
-                .padding(.top, 8)
                 .padding(.bottom, 24)
             }
+            .padSidebarPageHeading(t("sidebar.home"))
+            .modifier(HomeChromeScroll())
             .overlay { states }
             .offlineBanner()
             .themedBackground()
             .rootPageHeader(t("sidebar.home"))
-            .refreshable {
+            .appRefreshable {
                 async let albums: Void = home.refresh()
                 async let pins: Void = pinned.refresh()
                 _ = await (albums, pins)
@@ -76,16 +106,37 @@ struct HomeView: View {
                 }
             }
             .task { await home.loadIfNeeded() }
-            .task(id: pinned.items) { await pinned.refresh() }
+            .task(id: pinned.items) {
+                let items = pinned.items
+                guard refreshedPins != items else { return }
+                await pinned.refresh()
+                if !Task.isCancelled { refreshedPins = items }
+            }
             .task(id: network.isOnline) {
                 // Keeps Recently Played current while Home is on screen, as the
                 // web does every two minutes.
-                guard network.isOnline else { return }
-                async let albums: Void = home.refreshAutomatically()
-                async let pins: Void = pinned.refresh()
-                _ = await (albums, pins)
+                guard network.isOnline else {
+                    lastRefresh = nil
+                    return
+                }
+                if lastRefresh != nil {
+                    // Back on Home: reload once the page that closed is gone.
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                }
+                if let lastRefresh, -lastRefresh.timeIntervalSinceNow < Self.refreshInterval {
+                    await home.refreshRecentlyPlayed()
+                } else {
+                    let items = pinned.items
+                    async let albums: Void = home.refreshAutomatically()
+                    async let pins: Void = pinned.refresh()
+                    _ = await (albums, pins)
+                    guard !Task.isCancelled else { return }
+                    lastRefresh = .now
+                    refreshedPins = items
+                }
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(120))
+                    try? await Task.sleep(for: .seconds(Self.refreshInterval))
                     guard !Task.isCancelled else { return }
                     await home.refreshRecentlyPlayed()
                 }
@@ -118,13 +169,83 @@ struct HomeView: View {
     }
 }
 
+private struct HomeChromeScroll: ViewModifier {
+    @Environment(PadNavigationChromeState.self) private var padChrome: PadNavigationChromeState?
+    @Environment(Router.self) private var router
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var lastPosition: ScrollPosition?
+    @State private var baselineTopInset: CGFloat?
+
+    private struct ScrollPosition: Equatable {
+        let offset: CGFloat
+        let topInset: CGFloat
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+        #else
+        if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .pad {
+            WithPerceptionTracking {
+                content
+                    .appOnScrollGeometryChange(for: ScrollPosition.self) { geometry in
+                        ScrollPosition(offset: geometry.contentOffset.y, topInset: geometry.contentInsets.top)
+                    } action: { _, position in
+                        lastPosition = position
+                        updateChrome(for: position)
+                    }
+                    .appOnChange(of: sizeClass) {
+                        baselineTopInset = nil
+                    }
+                    .appOnChange(of: canHideChrome) { _, canHide in
+                        if !canHide {
+                            resetChrome()
+                        } else if let lastPosition {
+                            updateChrome(for: lastPosition)
+                        }
+                    }
+                    .onDisappear { resetChrome() }
+            }
+        } else {
+            content
+        }
+        #endif
+    }
+
+    private var canHideChrome: Bool {
+        sizeClass == .regular && padChrome?.isTopBarMode == true
+            && router.selectedTab == .home && router.currentPath.isEmpty
+    }
+
+    private func updateChrome(for position: ScrollPosition) {
+        guard let padChrome, canHideChrome else { return }
+        if baselineTopInset == nil || padChrome.homeScrollOffset == 0 {
+            baselineTopInset = position.topInset
+        }
+        let topInset = baselineTopInset ?? position.topInset
+        let distance = max(0, position.offset + topInset)
+        let clamped = min(distance, PadNavigationChromeState.homeScrollCollapseDistance)
+        let current = padChrome.homeScrollOffset
+        if abs(current - clamped) > 0.25
+            || (clamped == 0 && current != 0)
+            || (clamped == PadNavigationChromeState.homeScrollCollapseDistance && current != clamped) {
+            padChrome.homeScrollOffset = clamped
+        }
+    }
+
+    private func resetChrome() {
+        if padChrome?.homeScrollOffset != 0 { padChrome?.homeScrollOffset = 0 }
+    }
+}
+
 /// Mirrors the featured card and album shelves while the first Home load runs.
 private struct HomeSkeleton: View {
     var showCarousel = true
     var shelfCount = 3
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private var tileWidth: CGFloat { sizeClass == .regular ? 180 : 160 }
+    private var tileWidth: CGFloat { Layout.shelfTileWidth(sizeClass) }
 
     var body: some View {
         WithPerceptionTracking {
@@ -179,7 +300,7 @@ private struct HomeSkeleton: View {
     }
 
     private func block() -> some View {
-        RoundedRectangle(cornerRadius: Layout.artworkRadius, style: .continuous)
+        ArtworkShape()
             .themeFill(.muted)
     }
 }
@@ -198,7 +319,7 @@ private struct HomeShelf<Item: Identifiable, Tile: View>: View {
                     ForEach(items) { item in
                         WithPerceptionTracking {
                             tile(item)
-                                .frame(width: sizeClass == .regular ? 180 : 160)
+                                .frame(width: Layout.shelfTileWidth(sizeClass))
                         }
                     }
                 }
@@ -206,6 +327,7 @@ private struct HomeShelf<Item: Identifiable, Tile: View>: View {
             .scrollIndicators(.hidden)
             .appScrollClipDisabled()
             .appHorizontalScrollMargins(Layout.margin(sizeClass))
+            .appShelfPaging()
         }
     }
 }
@@ -274,41 +396,30 @@ private struct OtherDevicesSection: View {
 // MARK: - Featured
 
 /// Featured albums one at a time, like the web's Home header. It advances
-/// every ten seconds and wraps around, unless the user is scrolling it or
-/// prefers less motion.
+/// every ten seconds and wraps around, unless the user is scrolling it,
+/// pointing at it (macOS) or prefers less motion.
 private struct FeaturedCarousel: View {
     let albums: [Album]
 
     @State private var selection: Int? = 1
     @State private var isScrolling = false
+    @State private var isHovered = false
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(TabWindowState.self) private var windowState: TabWindowState?
 
     var body: some View {
         WithPerceptionTracking {
             let margin = Layout.margin(sizeClass)
             Group {
                 if #available(iOS 17, *) {
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: margin) {
-                            // The end copies let both swipes and autoplay cross the seam.
-                            ForEach(0..<pageCount, id: \.self) { page in
-                                WithPerceptionTracking {
-                                    FeaturedCard(album: albums[albumIndex(for: page)])
-                                        .appContainerRelativeFrame(.horizontal)
-                                }
-                            }
-                        }
-                        .appScrollTargetLayout()
+                    // The end copies let both swipes and autoplay cross the seam.
+                    AppCarousel(pageCount: pageCount, selection: $selection, margin: margin) { page in
+                        FeaturedCard(album: albums[albumIndex(for: page)])
                     }
-                    .appViewAlignedScrolling()
-                    .scrollPosition(id: $selection)
-                    .scrollIndicators(.hidden)
-                    .appScrollClipDisabled()
-                    .appHorizontalScrollMargins(margin)
                     .appOnScrollPhaseChange { _, phase in
                         isScrolling = phase != .idle
                         if phase == .idle {
@@ -325,7 +436,7 @@ private struct FeaturedCarousel: View {
                             }
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .appPageTabViewStyle()
                     .frame(height: sizeClass == .regular ? 250 : 150)
                     .appOnScrollPhaseChange { _, phase in
                         isScrolling = phase != .idle
@@ -339,6 +450,10 @@ private struct FeaturedCarousel: View {
                     }
                 }
             }
+            #if os(macOS)
+            // Its paging buttons show then, and a tick must not add to a click.
+            .onHover { isHovered = $0 }
+            #endif
             .appOnChange(of: albums.map(\.id), initial: true) { _, _ in
                 setSelectionWithoutAnimation(albums.count > 1 ? 1 : 0)
             }
@@ -359,8 +474,12 @@ private struct FeaturedCarousel: View {
         albums.count > 1 ? albums.count + 2 : albums.count
     }
 
+    private var activeScenePhase: ScenePhase {
+        AppDevice.isPad ? (windowState?.scenePhase ?? scenePhase) : scenePhase
+    }
+
     private var canAutoAdvance: Bool {
-        albums.count > 1 && scenePhase == .active && !reduceMotion && !voiceOver && !isScrolling
+        albums.count > 1 && activeScenePhase == .active && !reduceMotion && !voiceOver && !isScrolling && !isHovered
     }
 
     private func albumIndex(for page: Int) -> Int {
@@ -403,23 +522,36 @@ private struct FeaturedCard: View {
         WithPerceptionTracking {
             let height: CGFloat = sizeClass == .regular ? 250 : 150
             let padding: CGFloat = sizeClass == .regular ? 22 : 14
-            NavigationLink(value: AppRoute.album(album)) {
+            AppNavigationLink(route: .album(album)) {
                 HStack(spacing: padding) {
-                    ArtworkImage(id: album.coverArt, cornerRadius: 8)
+                    ArtworkImage(id: album.coverArt,
+                                 artworkShadow: ArtworkShadow(opacity: 0.3, radius: 10, y: 4))
+                        .detailZoomSource(.album(album.id))
                         .frame(width: height - padding * 2, height: height - padding * 2)
-                        .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
                         Spacer(minLength: 0)
                         Text(album.name)
-                            .displayFont(.card)
+                            #if os(macOS)
+                                .displayFont(.title)
+                            #else
+                                .displayFont(.card)
+                            #endif
                             .lineLimit(2)
                         Text(album.artistLine)
-                            .font(.subheadline.weight(.semibold))
+                            #if os(macOS)
+                                .font(.callout.weight(.semibold))
+                            #else
+                                .font(.subheadline.weight(.semibold))
+                            #endif
                             .opacity(0.7)
                             .lineLimit(1)
                         if let details {
                             Text(details)
-                                .font(.caption.weight(.medium))
+                                #if os(macOS)
+                                    .font(.callout.weight(.medium))
+                                #else
+                                    .font(.caption.weight(.medium))
+                                #endif
                                 .opacity(0.6)
                                 .lineLimit(1)
                                 .padding(.top, 2)

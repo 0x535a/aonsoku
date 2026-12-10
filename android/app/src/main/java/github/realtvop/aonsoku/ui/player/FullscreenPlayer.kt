@@ -1,5 +1,7 @@
 package github.realtvop.aonsoku.ui.player
 
+import android.content.Context
+import android.content.res.Configuration
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -67,6 +69,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -90,14 +94,18 @@ enum class PlayerTab { Playing, Lyrics, LyricsSettings, Queue }
 
 /** Whether the full-screen player is open, and on which tab. */
 @Stable
-class FullscreenPlayerState(isOpen: Boolean = false, tab: PlayerTab = PlayerTab.Playing) {
+class FullscreenPlayerState(
+    isOpen: Boolean = false,
+    tab: PlayerTab = PlayerTab.Playing,
+    private val defaultTab: () -> PlayerTab = { PlayerTab.Playing },
+) {
     var isOpen by mutableStateOf(isOpen)
         private set
 
     var tab by mutableStateOf(tab)
         private set
 
-    fun open(tab: PlayerTab = PlayerTab.Playing) {
+    fun open(tab: PlayerTab = defaultTab()) {
         this.tab = tab
         isOpen = true
     }
@@ -114,24 +122,44 @@ class FullscreenPlayerState(isOpen: Boolean = false, tab: PlayerTab = PlayerTab.
     fun toggle(target: PlayerTab) {
         tab = if (tab == target) PlayerTab.Playing else target
     }
-
-    companion object {
-        val Saver: Saver<FullscreenPlayerState, Any> = listSaver(
-            save = { listOf(it.isOpen, it.tab.name) },
-            restore = { saved ->
-                FullscreenPlayerState(
-                    isOpen = saved[0] as Boolean,
-                    tab = PlayerTab.entries.firstOrNull { it.name == saved[1] }
-                        ?: PlayerTab.Playing,
-                )
-            },
-        )
-    }
 }
 
+private const val LANDSCAPE_TAB_KEY = "landscape_tab"
+
 @Composable
-fun rememberFullscreenPlayerState(): FullscreenPlayerState =
-    rememberSaveable(saver = FullscreenPlayerState.Saver) { FullscreenPlayerState() }
+fun rememberFullscreenPlayerState(): FullscreenPlayerState {
+    val context = LocalContext.current
+    val preferences = remember(context) {
+        context.getSharedPreferences("fullscreen_player", Context.MODE_PRIVATE)
+    }
+    val defaultTab = {
+        if (context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            val saved = preferences.getString(LANDSCAPE_TAB_KEY, null)
+            PlayerTab.entries.firstOrNull { it.name == saved } ?: PlayerTab.Playing
+        } else {
+            PlayerTab.Playing
+        }
+    }
+    val saver: Saver<FullscreenPlayerState, Any> = listSaver(
+        save = { listOf(it.isOpen) },
+        restore = { saved ->
+            FullscreenPlayerState(
+                isOpen = saved[0] as Boolean,
+                tab = defaultTab(),
+                defaultTab = defaultTab,
+            )
+        },
+    )
+    val state = rememberSaveable(saver = saver) { FullscreenPlayerState(defaultTab = defaultTab) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val tab = state.tab
+    if (state.isOpen && isLandscape) {
+        LaunchedEffect(tab) {
+            preferences.edit().putString(LANDSCAPE_TAB_KEY, tab.name).apply()
+        }
+    }
+    return state
+}
 
 private val ContentMaxWidth = 560.dp
 private val MovingShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -202,7 +230,12 @@ fun FullscreenPlayer(
         label = "playerBackdrop",
     )
     val palette = rememberPlayerPalette(backdropColor)
-    val tab = if (state.isRadio) PlayerTab.Playing else sheet.tab
+    val tab = when {
+        state.isRadio -> PlayerTab.Playing
+        // A Companion preview asks no lyrics source, so there is nothing to choose.
+        state.isCompanionPreview && sheet.tab == PlayerTab.LyricsSettings -> PlayerTab.Playing
+        else -> sheet.tab
+    }
     // Looked up while the player is open: the lyrics button depends on them.
     val lyrics = rememberPlayerLyrics(song)
     var height by remember { mutableIntStateOf(0) }
@@ -319,6 +352,7 @@ fun FullscreenPlayer(
                     PlayerTabs(
                         tab = tab,
                         hasLyrics = lyrics.mayExist,
+                        canChooseLyrics = !state.isCompanionPreview,
                         isRadio = state.isRadio,
                         controlling = state.isRemote,
                         onToggle = sheet::toggle,
@@ -375,6 +409,7 @@ private fun PlayerHeader(onClose: () -> Unit) {
 private fun PlayerTabs(
     tab: PlayerTab,
     hasLyrics: Boolean,
+    canChooseLyrics: Boolean,
     isRadio: Boolean,
     controlling: Boolean,
     onToggle: (PlayerTab) -> Unit,
@@ -396,12 +431,14 @@ private fun PlayerTabs(
                 enabled = hasLyrics || tab == PlayerTab.Lyrics,
                 onClick = { onToggle(PlayerTab.Lyrics) },
             )
-            PlayerTabButton(
-                icon = Icons.Rounded.Checklist,
-                label = t("fullscreen.selectLyrics"),
-                selected = tab == PlayerTab.LyricsSettings,
-                onClick = { onToggle(PlayerTab.LyricsSettings) },
-            )
+            if (canChooseLyrics) {
+                PlayerTabButton(
+                    icon = Icons.Rounded.Checklist,
+                    label = t("fullscreen.selectLyrics"),
+                    selected = tab == PlayerTab.LyricsSettings,
+                    onClick = { onToggle(PlayerTab.LyricsSettings) },
+                )
+            }
             PlayerTabButton(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 label = t("fullscreen.queue"),

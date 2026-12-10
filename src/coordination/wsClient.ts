@@ -1,3 +1,4 @@
+import { coordinationTicketUrl } from "@aonsoku/core/coordination-shared";
 // Coordination WebSocket client (design §9).
 // Handles connection lifecycle, reconnection with exponential backoff,
 // heartbeat, snapshot publish/subscribe, and remote command routing.
@@ -40,6 +41,8 @@ export interface ConnectionCallbacks {
   onHandoffCommitted: (env: Envelope) => void;
   onHandoffFailed: (env: Envelope) => void;
   onSessionSuperseded: (env: Envelope) => void;
+  /** `preferences_changed`: another device wrote account preferences. */
+  onPreferencesChanged?: (env: Envelope) => void;
   onError: (code: string, reason: string) => void;
 }
 
@@ -78,6 +81,9 @@ export interface CoordinationClient {
     snapshotRevision: SnapshotRevision,
     snapshot: PlaybackSnapshot,
   ): void;
+  /// Withdraws this device's published snapshot; peers then see no
+  /// playback here until it publishes again.
+  withdrawSnapshot?(): void;
   sendCommand(
     targetDeviceId: DeviceId,
     expectedGeneration: SessionGeneration,
@@ -123,6 +129,9 @@ export interface CoordinationClient {
     snapshotRevision: SnapshotRevision,
     snapshot: PlaybackSnapshot,
   ): void;
+  /// Withdraws this device's published snapshot; peers then see no
+  /// playback here until it publishes again.
+  withdrawSnapshot?(): void;
   sendCommand(
     targetDeviceId: DeviceId,
     expectedGeneration: SessionGeneration,
@@ -281,7 +290,7 @@ export class CoordinationWsClient implements CoordinationClient {
       return;
     }
     const url = this.urlFn();
-    const wsUrl = `${url}?ticket=${encodeURIComponent(ticket)}`;
+    const wsUrl = coordinationTicketUrl(url, ticket);
     try {
       this.ws = new WebSocket(wsUrl);
     } catch {
@@ -422,6 +431,7 @@ export class CoordinationWsClient implements CoordinationClient {
         this.callbacks.onDevicesChanged(env.devices);
         break;
       case "snapshot_projection":
+      case "snapshot_withdrawn":
         this.callbacks.onSnapshotProjection(env);
         break;
       case "command":
@@ -498,6 +508,9 @@ export class CoordinationWsClient implements CoordinationClient {
         break;
       case "session_superseded":
         this.callbacks.onSessionSuperseded(env);
+        break;
+      case "preferences_changed":
+        this.callbacks.onPreferencesChanged?.(env);
         break;
       case "error":
         this.callbacks.onError(env.code, env.reason);
@@ -735,6 +748,15 @@ export class CoordinationWsClient implements CoordinationClient {
       version: COORDINATION_PROTOCOL_VERSION,
       messageId: crypto.randomUUID(),
       type: "control_session_end",
+    };
+    this.send(env);
+  }
+
+  withdrawSnapshot(): void {
+    const env: Envelope = {
+      version: COORDINATION_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      type: "withdraw_snapshot",
     };
     this.send(env);
   }

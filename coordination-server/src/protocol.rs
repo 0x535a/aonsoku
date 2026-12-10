@@ -24,6 +24,8 @@ impl CapabilitySet {
     pub const OBSERVE: Self = Self(1 << 1);
     pub const CONTROL: Self = Self(1 << 2);
     pub const HANDOFF: Self = Self(1 << 3);
+    /// Account preferences over `/v1/preferences` and `preferences_changed`.
+    pub const PREFERENCES: Self = Self(1 << 4);
 
     pub fn has(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -85,6 +87,10 @@ pub struct PlaybackSnapshot {
     pub progress_seconds: f64,
     pub duration_seconds: f64,
     pub is_playing: bool,
+    /// The device means to play but waits for audio: controllers keep showing
+    /// Pause and stop their clock meanwhile. Older clients leave it out.
+    #[serde(default)]
+    pub is_waiting: bool,
     /// Server-side sample timestamp (Unix epoch seconds, design §9.2).
     pub sampled_at: f64,
 
@@ -431,6 +437,11 @@ pub enum Payload {
     HeartbeatAck { server_time: i64 },
     /// Complete device projection, pushed after membership or presence changes.
     DevicesChanged { devices: Vec<DeviceSummary> },
+    /// Remove the authenticated device's current playback projection.
+    WithdrawSnapshot,
+    SnapshotWithdrawn {
+        device_id: DeviceId,
+    },
     /// Full snapshot published by a device.
     Snapshot {
         #[serde(default)]
@@ -500,6 +511,20 @@ pub enum Payload {
         transaction_id: Uuid,
         snapshot: PlaybackSnapshot,
     },
+    /// Client → server: retrieve the authoritative outcome after loss of a reply.
+    HandoffStatusRequest {
+        transaction_id: Uuid,
+        source_session_id: Option<SessionId>,
+        source_generation: Option<SessionGeneration>,
+    },
+    /// Server → participant: the relinquish phase has its own deadline.
+    HandoffRelinquishPending { transaction_id: Uuid, deadline: i64 },
+    /// Server → A: relinquish is durable and A no longer owns playback.
+    HandoffRelinquished {
+        transaction_id: Uuid,
+        new_generation: SessionGeneration,
+        transferred_to_device: DeviceId,
+    },
     /// Server → B: handoff committed; apply snapshot and begin playback.
     HandoffCommitted {
         transaction_id: Uuid,
@@ -542,6 +567,13 @@ pub enum Payload {
     /// just connected receive the live playback states of already-connected
     /// peers without waiting for their next periodic publish.
     RequestSnapshots,
+    /// Server → client: another device of the account wrote preferences
+    /// through `POST /v1/preferences`. Sent only on connections that
+    /// negotiated [`CapabilitySet::PREFERENCES`]; clients pull to catch up.
+    PreferencesChanged {
+        latest_revision: Revision,
+        namespaces: Vec<String>,
+    },
 }
 
 /// Result returned by command execution.
@@ -579,6 +611,7 @@ mod tests {
             progress_seconds: 10.0,
             duration_seconds: 180.0,
             is_playing: true,
+            is_waiting: false,
             sampled_at: 1_700_000_000.0,
             context_queue: vec!["song-1".into()],
             context_index: Some(0),

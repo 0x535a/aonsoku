@@ -2,6 +2,8 @@ import type { Draft } from "immer";
 import type { PlaybackSnapshot } from "@/coordination/types";
 import { seekPlaybackTarget } from "@/player/playback/backend-registry";
 import { getNativeQueueController } from "@/player/queue-controller";
+import { shouldConfirmQueueReplacement } from "@/player/queue-replacement";
+import { usePlaybackReplacementStore } from "@/store/playback-replacement.store";
 import { useSleepTimerStore } from "@/store/sleep-timer.store";
 import { LanControlMessageType } from "@/types/lanControl";
 import type {
@@ -69,6 +71,31 @@ function resetUserQueue(state: Draft<ISongList>) {
   state.playedUserQueueHistory = [];
 }
 
+function advanceUserQueue(
+  state: Draft<IPlayerContext>,
+  context: "advance" | "resume",
+) {
+  const { songlist, playerProgress, playerState } = state;
+  const consumed = songlist.userQueue.songs.shift();
+  if (consumed) songlist.playedUserQueueHistory.push(consumed);
+
+  if (songlist.userQueue.songs.length === 0) {
+    songlist.isInUserQueue = false;
+    if (context === "advance") {
+      advancePlaybackQueue(songlist, playerState.loopState);
+    }
+  }
+
+  playerProgress.progress = 0;
+  playerProgress.bufferedProgress = 0;
+  playerState.isTransitioning = true;
+  const nextSong = getCurrentSong(songlist as ISongList);
+  songlist.currentSong = nextSong;
+  playerState.currentDuration = nextSong?.duration
+    ? Math.round(nextSong.duration)
+    : 0;
+}
+
 function sendSongListRemote(
   remoteSend: (type: LanControlMessageType, data?: unknown) => boolean,
   songlist: ISong[],
@@ -79,7 +106,6 @@ function sendSongListRemote(
     | { albumId: string }
     | { playlistId: string }
     | null,
-  sourceName?: string,
 ) {
   if (songlist.length === 0) return;
   const normalized = normalizeSourceId(sourceId);
@@ -118,26 +144,37 @@ function sendSongListRemote(
       }
     }
   } else {
-    remoteSend(LanControlMessageType.CLEAR_QUEUE);
-    remoteSend(LanControlMessageType.ADD_TO_QUEUE, {
+    remoteSend(LanControlMessageType.PLAY_AT_INDEX, {
       songIds: songlist.map((song) => song.id),
+      index,
     });
-    const targetSong = songlist[index];
-    if (targetSong) {
-      remoteSend(LanControlMessageType.PLAY_SONG, {
-        songId: targetSong.id,
-      });
-    }
-    if (shuffle) {
-      remoteSend(LanControlMessageType.SET_SHUFFLE, {
-        enabled: true,
-      });
-    }
+    if (shuffle)
+      remoteSend(LanControlMessageType.SET_SHUFFLE, { enabled: true });
   }
 }
 
 export function createQueueActions(shared: SharedDeps) {
   const { set, get, isRemoteActive, remoteSend, clearSonglistState } = shared;
+
+  function needsQueueConfirmation(
+    remote: boolean,
+    snapshot: PlaybackSnapshot | null | undefined,
+    options?: QueueReplacementOptions,
+  ) {
+    const state = get();
+    return shouldConfirmQueueReplacement({
+      isPlaying: remote
+        ? (snapshot?.isPlaying ?? false)
+        : state.playerState.isPlaying,
+      userQueueLength: remote
+        ? (snapshot?.userQueue.length ?? 0)
+        : state.songlist.userQueue.songs.length,
+      isInUserQueue: remote
+        ? (snapshot?.inUserQueue ?? false)
+        : state.songlist.isInUserQueue,
+      bypassQueueConfirmation: options?.bypassQueueConfirmation,
+    });
+  }
 
   function resumeCurrentPlayback(remote: boolean) {
     if (remote) {
@@ -154,6 +191,111 @@ export function createQueueActions(shared: SharedDeps) {
     }
   }
 
+  /**
+   * Goes back to the previous song, or restarts the current one when it has
+   * played for more than three seconds (or nothing came before it) and
+   * `restart` allows it.
+   */
+  function playPrevious(restart: boolean) {
+    if (isRemoteActive()) {
+      if (remoteSend(LanControlMessageType.PREVIOUS)) return;
+    }
+
+    const nativeController = getNativeQueueController();
+    if (nativeController) {
+      nativeController.playPrev({ restart });
+      return;
+    }
+
+    const currentSong = getCurrentSong(get().songlist);
+    const progress = get().playerProgress.progress;
+    const hasPrev = hasPrevEffectiveSong(get().songlist);
+    const willSeekToStart =
+      restart &&
+      !!(currentSong && (progress > PREV_SEEK_THRESHOLD || !hasPrev));
+    logger.info(
+      `[playPrevSong] progress=${progress} | willSeekToStart=${willSeekToStart} | hasPrev=${hasPrev} | songId=${currentSong?.id}`,
+    );
+
+    if (willSeekToStart) {
+      set((state) => {
+        state.playerProgress.progress = 0;
+        state.playerProgress.bufferedProgress = 0;
+      });
+      lastPrevSongTime = Date.now();
+      const audioRef = get().playerState.audioPlayerRef;
+      if (audioRef) {
+        seekPlaybackTarget(audioRef, 0);
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastPrevSongTime < PREV_SONG_DEBOUNCE_MS) return;
+    lastPrevSongTime = now;
+
+    if (!hasPrev) return;
+
+    const { isInUserQueue, playedUserQueueHistory, contextQueue } =
+      get().songlist;
+
+    if (playedUserQueueHistory.length > 0) {
+      const wasInUserQueue = isInUserQueue;
+      set((state) => {
+        const history = state.songlist.playedUserQueueHistory;
+        const restored = history.pop()!;
+        state.songlist.userQueue.songs.unshift(restored);
+        state.songlist.isInUserQueue = true;
+        state.playerProgress.progress = 0;
+        state.playerProgress.bufferedProgress = 0;
+
+        if (!wasInUserQueue) {
+          state.songlist.contextQueue.currentIndex = Math.max(
+            0,
+            state.songlist.contextQueue.currentIndex - 1,
+          );
+        }
+
+        state.playerState.isTransitioning = true;
+        const nextSong = getCurrentSong(state.songlist as ISongList);
+        state.songlist.currentSong = nextSong;
+        state.playerState.currentDuration = nextSong?.duration
+          ? Math.round(nextSong.duration)
+          : 0;
+      });
+      return;
+    }
+
+    if (isInUserQueue) {
+      set((state) => {
+        state.songlist.isInUserQueue = false;
+        state.playerProgress.progress = 0;
+        state.playerProgress.bufferedProgress = 0;
+        state.playerState.isTransitioning = true;
+        const nextSong = getCurrentSong(state.songlist as ISongList);
+        state.songlist.currentSong = nextSong;
+        state.playerState.currentDuration = nextSong?.duration
+          ? Math.round(nextSong.duration)
+          : 0;
+      });
+      return;
+    }
+
+    if (contextQueue.currentIndex > 0) {
+      set((state) => {
+        state.songlist.contextQueue.currentIndex -= 1;
+        state.playerProgress.progress = 0;
+        state.playerProgress.bufferedProgress = 0;
+        state.playerState.isTransitioning = true;
+        const nextSong = getCurrentSong(state.songlist as ISongList);
+        state.songlist.currentSong = nextSong;
+        state.playerState.currentDuration = nextSong?.duration
+          ? Math.round(nextSong.duration)
+          : 0;
+      });
+    }
+  }
+
   return {
     setSongList: (
       songlist: ISong[],
@@ -161,7 +303,7 @@ export function createQueueActions(shared: SharedDeps) {
       shuffle = false,
       sourceId?: QueueSourceId | { albumId: string } | { playlistId: string },
       sourceName?: string,
-      _options?: QueueReplacementOptions,
+      options?: QueueReplacementOptions,
     ) => {
       if (!songlist || songlist.length === 0) return;
 
@@ -216,6 +358,19 @@ export function createQueueActions(shared: SharedDeps) {
         return;
       }
 
+      if (needsQueueConfirmation(remote, snapshot, options)) {
+        usePlaybackReplacementStore.getState().show({
+          kind: "songList",
+          songs: [...songlist],
+          index: targetIndex,
+          shuffle,
+          sourceId,
+          sourceName,
+          targetDeviceId: target?.deviceId ?? null,
+        });
+        return;
+      }
+
       if (remote) {
         sendSongListRemote(
           remoteSend,
@@ -223,7 +378,6 @@ export function createQueueActions(shared: SharedDeps) {
           targetIndex,
           shuffle,
           sourceId,
-          sourceName,
         );
         set((state) => {
           state.playerState.isPlaying = true;
@@ -380,7 +534,6 @@ export function createQueueActions(shared: SharedDeps) {
         set((state) => {
           state.playerProgress.progress = 0;
           state.playerProgress.bufferedProgress = 0;
-          state.playerState.isPlaying = true;
           state.songlist.contextQueue.currentIndex = contextIndex;
           if (
             state.playerState.loopState === LoopState.All &&
@@ -415,7 +568,6 @@ export function createQueueActions(shared: SharedDeps) {
         state.songlist.isShuffleActive = false;
         state.songlist.shuffleHistory = [];
         state.playerState.mediaType = "song";
-        state.playerState.isPlaying = true;
         state.songlist.radioList = [];
       });
     },
@@ -456,14 +608,13 @@ export function createQueueActions(shared: SharedDeps) {
         state.songlist.playedUserQueueHistory.push(...songsBefore);
         state.songlist.isInUserQueue = true;
         state.playerProgress.progress = 0;
-        state.playerState.isPlaying = true;
       });
     },
 
     playSong: (
       song: ISong,
       sourceName?: string,
-      _options?: QueueReplacementOptions,
+      options?: QueueReplacementOptions,
     ) => {
       const state = get();
       const remote = isRemoteActive();
@@ -476,6 +627,16 @@ export function createQueueActions(shared: SharedDeps) {
 
       if (songIsAlreadyPlaying) {
         resumeCurrentPlayback(remote);
+        return;
+      }
+
+      if (needsQueueConfirmation(remote, snapshot, options)) {
+        usePlaybackReplacementStore.getState().show({
+          kind: "song",
+          song,
+          sourceName,
+          targetDeviceId: target?.deviceId ?? null,
+        });
         return;
       }
 
@@ -570,11 +731,24 @@ export function createQueueActions(shared: SharedDeps) {
       });
     },
 
-    removeSongFromQueue: (
-      id: string,
-      tier?: QueueTier,
-      queueIndex?: number,
-    ) => {
+    appendToContextQueue: (list: ISong[]) => {
+      if (isRemoteActive() || list.length === 0) return;
+      set((state) => {
+        const songlist = state.songlist;
+        if (songlist.contextQueue.songs.length === 0) return;
+        // The source order, the unshuffled list and the playing order all
+        // end with the new songs, so shuffle and repeat keep them.
+        songlist.sourceQueue.songs = [...songlist.sourceQueue.songs, ...list];
+        songlist.originalContextSongs = [
+          ...songlist.originalContextSongs,
+          ...list,
+        ];
+        songlist.contextQueue.songs = [...songlist.contextQueue.songs, ...list];
+      });
+      getNativeQueueController()?.pushContextQueue();
+    },
+
+    removeSongFromQueue: (id: string, tier?: QueueTier, queueIndex?: number) => {
       if (isRemoteActive()) return;
 
       const nativeController = getNativeQueueController();
@@ -588,8 +762,7 @@ export function createQueueActions(shared: SharedDeps) {
 
       if (detectedTier === "user") {
         const { userQueue, isInUserQueue } = get().songlist;
-        const removedIndex =
-          queueIndex ?? userQueue.songs.findIndex((s) => s.id === id);
+        const removedIndex = queueIndex ?? userQueue.songs.findIndex((s) => s.id === id);
         if (userQueue.songs[removedIndex]?.id !== id) return;
         if (removedIndex === -1) return;
 
@@ -610,8 +783,7 @@ export function createQueueActions(shared: SharedDeps) {
       }
 
       const { contextQueue, isInUserQueue } = get().songlist;
-      const removedIndex =
-        queueIndex ?? contextQueue.songs.findIndex((s) => s.id === id);
+      const removedIndex = queueIndex ?? contextQueue.songs.findIndex((s) => s.id === id);
       if (contextQueue.songs[removedIndex]?.id !== id) return;
       if (removedIndex === -1) return;
 
@@ -780,27 +952,7 @@ export function createQueueActions(shared: SharedDeps) {
       );
 
       if (isInUserQueue) {
-        const consumed = userQueue.songs[0];
-        set((state) => {
-          state.songlist.userQueue.songs.splice(0, 1);
-          state.songlist.playedUserQueueHistory.push(consumed);
-          state.playerProgress.progress = 0;
-          state.playerProgress.bufferedProgress = 0;
-
-          if (state.songlist.userQueue.songs.length > 0) {
-            state.playerState.isPlaying = true;
-          } else {
-            state.songlist.isInUserQueue = false;
-            advancePlaybackQueue(state.songlist, loopState);
-            state.playerState.isPlaying = true;
-          }
-          state.playerState.isTransitioning = true;
-          const nextSong = getCurrentSong(state.songlist as ISongList);
-          state.songlist.currentSong = nextSong;
-          state.playerState.currentDuration = nextSong?.duration
-            ? Math.round(nextSong.duration)
-            : 0;
-        });
+        set((state) => advanceUserQueue(state, "advance"));
         return;
       }
 
@@ -809,7 +961,6 @@ export function createQueueActions(shared: SharedDeps) {
           state.songlist.isInUserQueue = true;
           state.playerProgress.progress = 0;
           state.playerProgress.bufferedProgress = 0;
-          state.playerState.isPlaying = true;
           state.playerState.isTransitioning = true;
           const nextSong = getCurrentSong(state.songlist as ISongList);
           state.songlist.currentSong = nextSong;
@@ -828,7 +979,6 @@ export function createQueueActions(shared: SharedDeps) {
           advancePlaybackQueue(state.songlist, loopState);
           state.playerProgress.progress = 0;
           state.playerProgress.bufferedProgress = 0;
-          state.playerState.isPlaying = true;
           state.playerState.isTransitioning = true;
           const nextSong = getCurrentSong(state.songlist as ISongList);
           state.songlist.currentSong = nextSong;
@@ -840,109 +990,9 @@ export function createQueueActions(shared: SharedDeps) {
       }
     },
 
-    playPrevSong: () => {
-      if (isRemoteActive()) {
-        if (remoteSend(LanControlMessageType.PREVIOUS)) return;
-      }
+    playPrevSong: () => playPrevious(true),
 
-      const nativeController = getNativeQueueController();
-      if (nativeController) {
-        nativeController.playPrev();
-        return;
-      }
-
-      const currentSong = getCurrentSong(get().songlist);
-      const progress = get().playerProgress.progress;
-      const hasPrev = hasPrevEffectiveSong(get().songlist);
-      const willSeekToStart = !!(
-        currentSong &&
-        (progress > PREV_SEEK_THRESHOLD || !hasPrev)
-      );
-      logger.info(
-        `[playPrevSong] progress=${progress} | willSeekToStart=${willSeekToStart} | hasPrev=${hasPrev} | songId=${currentSong?.id}`,
-      );
-
-      if (willSeekToStart) {
-        set((state) => {
-          state.playerProgress.progress = 0;
-          state.playerProgress.bufferedProgress = 0;
-        });
-        lastPrevSongTime = Date.now();
-        const audioRef = get().playerState.audioPlayerRef;
-        if (audioRef) {
-          seekPlaybackTarget(audioRef, 0);
-        }
-        return;
-      }
-
-      const now = Date.now();
-      if (now - lastPrevSongTime < PREV_SONG_DEBOUNCE_MS) return;
-      lastPrevSongTime = now;
-
-      if (!hasPrev) return;
-
-      const { isInUserQueue, playedUserQueueHistory, contextQueue } =
-        get().songlist;
-
-      if (playedUserQueueHistory.length > 0) {
-        const wasInUserQueue = isInUserQueue;
-        set((state) => {
-          const history = state.songlist.playedUserQueueHistory;
-          const restored = history.pop()!;
-          state.songlist.userQueue.songs.unshift(restored);
-          state.songlist.isInUserQueue = true;
-          state.playerProgress.progress = 0;
-          state.playerProgress.bufferedProgress = 0;
-
-          if (!wasInUserQueue) {
-            state.songlist.contextQueue.currentIndex = Math.max(
-              0,
-              state.songlist.contextQueue.currentIndex - 1,
-            );
-          }
-
-          state.playerState.isPlaying = true;
-          state.playerState.isTransitioning = true;
-          const nextSong = getCurrentSong(state.songlist as ISongList);
-          state.songlist.currentSong = nextSong;
-          state.playerState.currentDuration = nextSong?.duration
-            ? Math.round(nextSong.duration)
-            : 0;
-        });
-        return;
-      }
-
-      if (isInUserQueue) {
-        set((state) => {
-          state.songlist.isInUserQueue = false;
-          state.playerProgress.progress = 0;
-          state.playerProgress.bufferedProgress = 0;
-          state.playerState.isPlaying = true;
-          state.playerState.isTransitioning = true;
-          const nextSong = getCurrentSong(state.songlist as ISongList);
-          state.songlist.currentSong = nextSong;
-          state.playerState.currentDuration = nextSong?.duration
-            ? Math.round(nextSong.duration)
-            : 0;
-        });
-        return;
-      }
-
-      if (contextQueue.currentIndex > 0) {
-        set((state) => {
-          state.songlist.contextQueue.currentIndex -= 1;
-          state.playerProgress.progress = 0;
-          state.playerProgress.bufferedProgress = 0;
-          state.playerState.isPlaying = true;
-          state.playerState.isTransitioning = true;
-          const nextSong = getCurrentSong(state.songlist as ISongList);
-          state.songlist.currentSong = nextSong;
-          state.playerState.currentDuration = nextSong?.duration
-            ? Math.round(nextSong.duration)
-            : 0;
-        });
-      }
-    },
+    playPrevSongNow: () => playPrevious(false),
 
     hasNextSong: () => {
       return hasNextEffectiveSong(get().songlist, get().playerState.loopState);
@@ -1014,6 +1064,8 @@ export function createQueueActions(shared: SharedDeps) {
           `[handleSongEnded → playNextSong] | songId=${currentSongId}`,
         );
         get().actions.playNextSong();
+      } else if (transition.action === "resumeContext") {
+        set((state) => advanceUserQueue(state, "resume"));
       } else if (transition.action === "seekToStart") {
         logger.info(
           `[handleSongEnded → loopOneRestart] | seekToStart=true | isPlaying=true | songId=${currentSongId}`,
@@ -1115,5 +1167,5 @@ export function createQueueActions(shared: SharedDeps) {
         state.playerState.hasNext = hasNext;
       });
     },
-  } satisfies Partial<IPlayerActions>;
+  } satisfies IPlayerActions;
 }

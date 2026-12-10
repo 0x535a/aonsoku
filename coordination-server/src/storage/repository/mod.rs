@@ -6,8 +6,9 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::models::{
-    Account, Device, DevicePresence, HistoryEntry, HistoryOperation, HistoryTombstone,
-    PlaybackSession, SessionStatus,
+    Account, Device, DevicePresence, HandoffCommit, HistoryEntry, HistoryOperation,
+    HistoryTombstone, PlaybackSession, PreferenceApplyOutcome, PreferencePage, PreferenceWrite,
+    SessionStatus,
 };
 use crate::errors::CoordinationError;
 
@@ -82,17 +83,17 @@ pub trait SessionRepository: Send + Sync + 'static {
         transferred_to_session: Uuid,
     ) -> Result<(), CoordinationError>;
     async fn bump_generation(&self, id: Uuid) -> Result<i64, CoordinationError>;
-    /// Atomically bump a session's generation and mark it transferred in a
-    /// single transaction (design §11.1 step 6, §14). Returns the new
-    /// generation. Equivalent to calling `bump_generation` then `transfer`
-    /// but guaranteed atomic — a crash between the two cannot leave the
-    /// session with a bumped generation but not yet transferred.
-    async fn bump_and_transfer(
+    /// Compare the owner and generation, transfer the session and record the
+    /// outcome in one SQLite transaction.
+    async fn commit_handoff(
         &self,
-        id: Uuid,
-        transferred_to_device: Uuid,
-        transferred_to_session: Uuid,
-    ) -> Result<i64, CoordinationError>;
+        commit: &HandoffCommit,
+    ) -> Result<PlaybackSession, CoordinationError>;
+    async fn handoff_outcome(
+        &self,
+        account_id: Uuid,
+        transaction_id: Uuid,
+    ) -> Result<Option<HandoffCommit>, CoordinationError>;
     /// Delete sessions in the `transferred` status whose `updated_at` is
     /// older than `cutoff`. Returns the number of rows removed. Used by the
     /// GC task to bound database growth (design §11.3).
@@ -100,6 +101,8 @@ pub trait SessionRepository: Send + Sync + 'static {
         &self,
         cutoff: DateTime<Utc>,
     ) -> Result<u64, CoordinationError>;
+    /// Delete the device's playback snapshots while retaining transfer fences.
+    async fn withdraw_snapshots(&self, device_id: Uuid) -> Result<(), CoordinationError>;
     /// Hard-delete every `Offline`-status playback_sessions row owned by
     /// `device_id` except the one with the given `keep_session_id` (when
     /// `Some`). Returns the number of rows removed. Called when a device
@@ -142,6 +145,32 @@ pub trait HistoryRepository: Send + Sync + 'static {
     async fn prune_to_limit(&self, account_id: Uuid, limit: u32) -> Result<u64, CoordinationError>;
     async fn prune_tombstones(&self, older_than: DateTime<Utc>) -> Result<u64, CoordinationError>;
     async fn operation_seen(&self, operation_id: Uuid) -> Result<bool, CoordinationError>;
+}
+
+#[async_trait]
+pub trait PreferenceRepository: Send + Sync + 'static {
+    /// Entries with `revision > after_revision` (of one namespace when
+    /// given), oldest first, at most `limit`, read in one snapshot together
+    /// with the account's latest revision.
+    async fn list_after(
+        &self,
+        account_id: Uuid,
+        namespace: Option<&str>,
+        after_revision: i64,
+        limit: u32,
+    ) -> Result<PreferencePage, CoordinationError>;
+    /// Apply the writes in order inside one transaction: replays and stale
+    /// writes change nothing, a new key is refused once the account holds
+    /// `max_entries` rows, and every stored write takes the next revision.
+    /// Fails with `not_found` when the account is missing or deleted.
+    async fn apply(
+        &self,
+        account_id: Uuid,
+        writes: &[PreferenceWrite],
+        max_entries: u32,
+    ) -> Result<PreferenceApplyOutcome, CoordinationError>;
+    /// Remove every preference row of the account, tombstones included.
+    async fn delete_for_account(&self, account_id: Uuid) -> Result<u64, CoordinationError>;
 }
 
 #[async_trait]
@@ -190,6 +219,7 @@ pub trait FullRepository:
     + DeviceRepository
     + SessionRepository
     + HistoryRepository
+    + PreferenceRepository
     + PresenceRepository
     + ChallengeRepository
     + TicketRepository
@@ -201,6 +231,7 @@ impl<T> FullRepository for T where
         + DeviceRepository
         + SessionRepository
         + HistoryRepository
+        + PreferenceRepository
         + PresenceRepository
         + ChallengeRepository
         + TicketRepository

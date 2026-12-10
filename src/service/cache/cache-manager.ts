@@ -1,9 +1,5 @@
 import { Capacitor } from "@capacitor/core";
 import { getAvatarUrl, getCoverArtUrl } from "@/api/httpClient";
-import {
-  isLockScreenArtworkAvailable,
-  lockScreenArtwork,
-} from "@/native/audio/lock-screen-artwork";
 
 function convertFileSrc(uri: string): string {
   if (typeof uri !== "string" || !uri.startsWith("file:")) {
@@ -28,8 +24,11 @@ function convertFileSrc(uri: string): string {
   return `${serverUrl}/_capacitor_file_${filePath}`;
 }
 
+import { isCompanionPreviewId } from "@aonsoku/core/companion-shared";
+import i18n from "@/i18n";
 import { asyncPool } from "@/service/cache/concurrency";
 import { subsonic } from "@/service/subsonic";
+import { useAlbumTrackCoversStore } from "@/store/album-track-covers.store";
 import { useCacheStore } from "@/store/cache.store";
 import {
   getCacheIndexActions,
@@ -42,6 +41,7 @@ import {
 import { libraryDb } from "@/store/library-db";
 import { usePlayerStore } from "@/store/player.store";
 import { CachedItemMeta, CacheMetaSource, Priority } from "@/types/cache";
+import { FAVORITES_PLAYLIST_ID } from "@/types/responses/playlist";
 import { getSongCoverArtId } from "@/utils/coverArt";
 import { audioCacheService } from "./audio-cache-worker-adapter";
 import { resolveCachedAudioSource } from "./audio-source";
@@ -60,8 +60,6 @@ import { computeEvictionPlan } from "./eviction";
 import {
   clearNativeAudioFilesIfAvailable,
   evictNativeAudioFileIfAvailable,
-  getNativeCacheAdapter,
-  isNativeCacheAdapterAvailable,
 } from "./native-cache-adapter";
 import {
   getNativeImageCacheAdapter,
@@ -79,16 +77,7 @@ export { buildAudioUrl } from "./audio-url-resolver";
 export interface CachedItemDetail {
   key: string;
   id: string;
-  type:
-    | "audio"
-    | "cover"
-    | "album"
-    | "playlist"
-    | "immersive-static"
-    | "immersive-dynamic";
-  protected?: boolean;
-  motionAmplitude?: number;
-  motionSpeed?: number;
+  type: "audio" | "cover" | "album" | "playlist";
   source: CacheMetaSource;
   name: string;
   subtitle?: string;
@@ -132,8 +121,6 @@ function isCoverSizeAtLeast(
   cachedSize: string | undefined,
   requestedSize: string | undefined,
 ): boolean {
-  if (cachedSize === "original") return true;
-  if (requestedSize === "original") return false;
   if (!requestedSize) return true;
 
   const requested = Number(requestedSize);
@@ -146,7 +133,6 @@ function isCoverSizeAtLeast(
 }
 
 function normalizeCoverSize(size: string | undefined): number {
-  if (size === "original") return Number.POSITIVE_INFINITY;
   if (!size) return 0;
   const value = Number(size);
   return Number.isFinite(value) && value > 0 ? value : 0;
@@ -260,67 +246,14 @@ class CacheManager {
   }
 
   async cacheSong(songId: string): Promise<void> {
-    if (isAudioCached(songId)) return;
-    if (await this.restoreCachedAudioIndex(songId, "explicit")) return;
-
+    // Companion previews are never cached or downloaded.
+    if (isCompanionPreviewId(songId) || isAudioCached(songId)) return;
     getCacheIndexActions().setDownloadProgress(songId, 0);
-    try {
-      return await audioCacheService.cacheSong({
-        songId,
-        priority: Priority.Explicit,
-        source: "explicit",
-      });
-    } catch (error) {
-      getCacheIndexActions().clearDownloadProgress(songId);
-      throw error;
-    }
-  }
-
-  private async restoreCachedAudioIndex(
-    songId: string,
-    source: CacheMetaSource,
-    triggers?: string[],
-  ): Promise<boolean> {
-    const key = audioKey(songId);
-    const now = Date.now();
-
-    if (isNativeCacheAdapterAvailable()) {
-      const file = await getNativeCacheAdapter().resolveAudioFile(songId);
-      if (file) {
-        const cachedAt = file.lastModifiedAt ?? now;
-        const meta: CachedItemMeta = {
-          id: songId,
-          type: "audio",
-          source,
-          triggers,
-          sizeBytes: file.sizeBytes ?? 0,
-          cachedAt,
-          lastAccessedAt: now,
-        };
-        getCacheIndexActions().addItem(key, meta);
-        this.scheduleStatsRefresh();
-        persistCacheMeta(key, { key, ...meta });
-        return true;
-      }
-    }
-
-    const blob = await cacheStorage.get(key);
-    if (!blob) return false;
-
-    const meta: CachedItemMeta = {
-      id: songId,
-      type: "audio",
-      source,
-      triggers,
-      sizeBytes: blob.size,
-      cachedAt: now,
-      lastAccessedAt: now,
-    };
-    getCacheIndexActions().addItem(key, meta);
-    this.scheduleStatsRefresh();
-    persistCacheMeta(key, { key, ...meta });
-
-    return true;
+    return audioCacheService.cacheSong({
+      songId,
+      priority: Priority.Explicit,
+      source: "explicit",
+    });
   }
 
   /**
@@ -332,6 +265,7 @@ class CacheManager {
    * `"smart"` so future LRU pressure doesn't evict it.
    */
   async cacheSmartSong(songId: string, triggers: string[]): Promise<void> {
+    if (isCompanionPreviewId(songId)) return;
     const key = audioKey(songId);
     const existing = getCacheIndexItems()[key];
 
@@ -358,7 +292,6 @@ class CacheManager {
       }
     }
 
-    if (await this.restoreCachedAudioIndex(songId, "smart", triggers)) return;
     return audioCacheService.cacheSong({
       songId,
       priority: Priority.Background,
@@ -375,6 +308,7 @@ class CacheManager {
    * cached.
    */
   async cacheLyrics(songId: string): Promise<void> {
+    if (isCompanionPreviewId(songId)) return;
     const existing = await libraryDb.lyrics.get(songId);
     if (existing) return;
 
@@ -420,6 +354,8 @@ class CacheManager {
   }
 
   async cacheCover(coverArtId: string, size = "700"): Promise<void> {
+    // A preview's artwork is the Companion's, not a Subsonic cover.
+    if (isCompanionPreviewId(coverArtId)) return;
     const key = coverKey(coverArtId);
     const inflight = this.cacheCoverInflight.get(key);
     const requestedSize = normalizeCoverSize(size);
@@ -540,6 +476,7 @@ class CacheManager {
     requestedSize?: string,
     options: CachedCoverLookupOptions = {},
   ): Promise<string | null> {
+    if (isCompanionPreviewId(coverArtId)) return null;
     const key = coverKey(coverArtId);
     const allowLowerResolution = options.allowLowerResolution === true;
 
@@ -1043,6 +980,9 @@ class CacheManager {
   ) {
     const useAlbumCoverForSongs =
       usePlayerStore.getState().settings.coverArt.useAlbumCoverForSongs;
+    const trackCoverAlbumIds = Object.keys(
+      useAlbumTrackCoversStore.getState().albumIds,
+    );
 
     const [artists, albums, songs, playlists] = await Promise.all([
       libraryDb.artists.toArray(),
@@ -1050,6 +990,10 @@ class CacheManager {
       libraryDb.songs.toArray(),
       libraryDb.playlists.toArray(),
     ]);
+    // Songs of albums that keep their track covers still need their own.
+    const trackCovers = useAlbumCoverForSongs
+      ? await this.trackCoverIds(trackCoverAlbumIds, songs)
+      : [];
 
     // Always cache every distinct coverArt we encounter, regardless of
     // useAlbumCoverForSongs.  When the setting is on, resolveCacheKey
@@ -1063,6 +1007,7 @@ class CacheManager {
           ...albums.map((album) => album.coverArt),
           ...playlists.map((playlist) => playlist.coverArt),
           ...(useAlbumCoverForSongs ? [] : songs.map((song) => song.coverArt)),
+          ...trackCovers,
         ].filter((value): value is string => Boolean(value)),
       ),
     );
@@ -1141,6 +1086,37 @@ class CacheManager {
     }
 
     await this.enforceStorageLimit();
+  }
+
+  /**
+   * The covers of the songs of `albumIds`, from the library when it has
+   * them, otherwise from the server.
+   */
+  private async trackCoverIds(
+    albumIds: string[],
+    songs: { albumId?: string; coverArt?: string }[],
+  ): Promise<string[]> {
+    if (albumIds.length === 0) return [];
+    const wanted = new Set(albumIds);
+    const known = new Set<string>();
+    const coverArtIds = new Set<string>();
+    for (const song of songs) {
+      if (!song.albumId || !wanted.has(song.albumId)) continue;
+      known.add(song.albumId);
+      if (song.coverArt) coverArtIds.add(song.coverArt);
+    }
+    for (const albumId of wanted) {
+      if (known.has(albumId)) continue;
+      try {
+        const album = await subsonic.albums.getOne(albumId);
+        for (const song of album?.song ?? []) {
+          if (song.coverArt) coverArtIds.add(song.coverArt);
+        }
+      } catch (err) {
+        console.warn(`[cacheManager] failed to load album ${albumId}:`, err);
+      }
+    }
+    return Array.from(coverArtIds);
   }
 
   private async cacheBulk(
@@ -1249,10 +1225,6 @@ class CacheManager {
   }
 
   async evictItem(key: string): Promise<void> {
-    if (key.startsWith("immersive-video:")) {
-      await lockScreenArtwork.deleteVideo(key.slice("immersive-video:".length));
-      return;
-    }
     await this.deleteCachedStorageItem(key);
     getCacheIndexActions().removeItem(key);
 
@@ -1315,7 +1287,6 @@ class CacheManager {
 
   /** Clear every `type: "cover"` entry regardless of source. */
   async clearAssets(): Promise<void> {
-    if (isLockScreenArtworkAvailable()) await lockScreenArtwork.clearVideos();
     const items = getCacheIndexItems();
     const keysToDelete = Object.entries(items)
       .filter(([, meta]) => meta.type === "cover")
@@ -1341,6 +1312,7 @@ class CacheManager {
   async listCachedItems(): Promise<CachedItemDetail[]> {
     const items = getCacheIndexItems();
     const entries = Object.entries(items);
+    if (entries.length === 0) return [];
 
     const results: CachedItemDetail[] = [];
 
@@ -1361,9 +1333,10 @@ class CacheManager {
           subtitle = album.artist || undefined;
         }
       } else if (meta.type === "playlist") {
-        const playlist = await libraryDb.playlists.get(meta.id);
-        if (playlist?.name) {
-          name = playlist.name;
+        if (meta.id === FAVORITES_PLAYLIST_ID) {
+          name = i18n.t("favorites.playlistTitle");
+        } else {
+          name = (await libraryDb.playlists.get(meta.id))?.name || meta.id;
         }
       } else {
         const album = await libraryDb.albums.get(meta.id);
@@ -1392,37 +1365,6 @@ class CacheManager {
       });
     }
 
-    if (isLockScreenArtworkAvailable()) {
-      const videos = await lockScreenArtwork.listVideos();
-      results.push(
-        ...videos.map((video): CachedItemDetail => {
-          const descriptor = video.id.match(
-            /^motion-v\d+-(.+?)(?:-a(\d+)-s(\d+))?-\d+x\d+-/,
-          );
-          return {
-            key: `immersive-video:${video.id}`,
-            id: video.id,
-            type:
-              video.kind === "static"
-                ? "immersive-static"
-                : "immersive-dynamic",
-            source: "lru",
-            name: `#${video.id.split("-").at(-1)?.slice(0, 8) ?? ""}`,
-            subtitle: `${video.format} · ${descriptor?.[1] ?? "static"}`,
-            motionAmplitude: descriptor?.[2]
-              ? Number(descriptor[2]) / 100
-              : undefined,
-            motionSpeed: descriptor?.[3]
-              ? Number(descriptor[3]) / 100
-              : undefined,
-            sizeBytes: video.sizeBytes,
-            cachedAt: video.cachedAt,
-            lastAccessedAt: video.lastAccessedAt,
-            protected: video.protected,
-          };
-        }),
-      );
-    }
     return results;
   }
 
@@ -1432,8 +1374,6 @@ class CacheManager {
     audioCacheService.cancelAll();
     syncService.cancel();
     const nativeClears: Promise<void>[] = [clearNativeAudioFilesIfAvailable()];
-    if (isLockScreenArtworkAvailable())
-      nativeClears.push(lockScreenArtwork.clearVideos().then(() => undefined));
 
     if (isNativeImageCacheAdapterAvailable()) {
       nativeClears.push(getNativeImageCacheAdapter().clearCoverImages());

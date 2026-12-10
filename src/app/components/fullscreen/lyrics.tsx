@@ -22,11 +22,8 @@ import {
   ScrollArea,
   scrollAreaViewportSelector,
 } from "@/app/components/ui/scroll-area";
-import {
-  getRegisteredPlaybackBackend,
-  seekPlaybackTarget,
-  shouldUseNativePlaybackBackend,
-} from "@/player/playback";
+import { isCompanionPreviewId } from "@/companion/preview-song";
+import { shouldUseNativePlaybackBackend } from "@/player/playback";
 import {
   getCustomLyricsSongKey,
   getSelectedCustomLyrics,
@@ -190,6 +187,8 @@ export function LyricsTab() {
     duration,
     path,
   } = currentSong || {};
+  // A Companion preview has no lyrics; none are requested for it.
+  const isPreview = isCompanionPreviewId(songId);
   const songDurationMs = duration ? duration * 1000 : undefined;
   const selectedCustomLyricsEntry = currentSong
     ? getSelectedCustomLyrics(
@@ -228,7 +227,7 @@ export function LyricsTab() {
       artist && title
         ? subsonic.lyrics.getLyrics({ artist, title, album, duration, path })
         : Promise.resolve(null),
-    enabled: isOnline && !!artist && !!title,
+    enabled: isOnline && !!artist && !!title && !isPreview,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -238,7 +237,7 @@ export function LyricsTab() {
       songId
         ? subsonic.lyrics.getStructuredLyrics(songId)
         : Promise.resolve([]),
-    enabled: !!songId,
+    enabled: !!songId && !isPreview,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -246,7 +245,7 @@ export function LyricsTab() {
   // Priority: structured (synced) > structured (unsynced)
   //           > /getLyrics (LRC) > /getLyrics (plain)
   const resolved: ResolvedLyrics | null = useMemo(() => {
-    if (!currentSong || lyricsDisabled) return null;
+    if (!currentSong || lyricsDisabled || isPreview) return null;
     // Priority 1 & 2: Structured lyrics
     if (structuredLyrics && structuredLyrics.length > 0) {
       const { primary, translation } = pickStructuredTracks(structuredLyrics);
@@ -312,6 +311,7 @@ export function LyricsTab() {
     songDurationMs,
     currentSong,
     lyricsDisabled,
+    isPreview,
   ]);
 
   const noLyricsFound = t("fullscreen.noLyrics");
@@ -364,6 +364,7 @@ function SyncedLyrics({ lyricLines, offsetMs, hasRomaji }: SyncedLyricsProps) {
   const smoothRemoteProgress = useSmoothRemoteProgress({
     active: remoteProjection.active,
     isPlaying: remoteProjection.isPlaying,
+    isWaiting: remoteProjection.isWaiting,
     progress: remoteProjection.progress,
     duration: remoteProjection.duration,
   });
@@ -456,6 +457,23 @@ function SyncedLyrics({ lyricLines, offsetMs, hasRomaji }: SyncedLyricsProps) {
     scheduleTouchScrollBlurRestore();
   }, [setTouchScrolling, scheduleTouchScrollBlurRestore]);
 
+  // AMLL scrolls the lines itself on `wheel` but leaves the event's default,
+  // so the page under the right panel scrolled along. React's wheel listener
+  // is passive and cannot cancel it. Pinch and Ctrl+wheel still zoom.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const keepScrollInLyrics = (event: WheelEvent) => {
+      if (!event.ctrlKey) event.preventDefault();
+    };
+
+    container.addEventListener("wheel", keepScrollInLyrics, {
+      passive: false,
+    });
+    return () => container.removeEventListener("wheel", keepScrollInLyrics);
+  }, []);
+
   const seekToLyricLine = useCallback(
     (lineIndex: number) => {
       const lyricLine = lyricLines[lineIndex];
@@ -487,26 +505,15 @@ function SyncedLyrics({ lyricLines, offsetMs, hasRomaji }: SyncedLyricsProps) {
       // The lyric line time lives on the (offset-adjusted) lyric timeline;
       // translate it back to the real audio timeline before seeking.
       const seekSeconds = (lyricLine.startTime + offsetMsRef.current) / 1000;
-      if (isRemoteControlActive) {
-        setProgress(seekSeconds, true);
-      } else if (playerRef) {
-        const seekPromise = Promise.resolve(
-          seekPlaybackTarget(playerRef, seekSeconds),
-        );
-        seekPromise.catch((e) => {
-          logger.warn("Lyric seek failed", e);
-        });
+      setProgress(seekSeconds, true);
+      if (!isRemoteControlActive && playerRef) {
+        playerRef.currentTime = seekSeconds;
         if (isPlaying) {
-          seekPromise
-            .then(() => {
-              const backend = getRegisteredPlaybackBackend(playerRef);
-              return backend?.play() ?? playerRef.play();
-            })
-            .catch((e) => {
-              if (e.name !== "AbortError") {
-                logger.warn("Lyric seek play failed", e);
-              }
-            });
+          playerRef.play().catch((e) => {
+            if (e.name !== "AbortError") {
+              logger.warn("Lyric seek play failed", e);
+            }
+          });
         }
       }
 
@@ -625,17 +632,8 @@ function SyncedLyrics({ lyricLines, offsetMs, hasRomaji }: SyncedLyricsProps) {
       }
 
       let timeMs = 0;
-      if (isRemoteControlActive) {
+      if (useStoreTime) {
         timeMs = Math.floor(lastProgressRef.current - offsetMsRef.current);
-      } else if (isNative) {
-        if (isPlaying) {
-          const elapsed = performance.now() - lastProgressTimeRef.current;
-          timeMs = Math.floor(
-            lastProgressRef.current + elapsed - offsetMsRef.current,
-          );
-        } else {
-          timeMs = Math.floor(lastProgressRef.current - offsetMsRef.current);
-        }
       } else {
         timeMs = Math.floor(
           (playerRef?.currentTime || 0) * 1000 - offsetMsRef.current,
@@ -671,12 +669,7 @@ function SyncedLyrics({ lyricLines, offsetMs, hasRomaji }: SyncedLyricsProps) {
       clearTimeout(seekingTimerRef.current);
       clearTouchScrollBlurTimer();
     };
-  }, [
-    clearTouchScrollBlurTimer,
-    playerRef,
-    isPlaying,
-    isRemoteControlActive,
-  ]);
+  }, [clearTouchScrollBlurTimer, playerRef, isRemoteControlActive]);
 
   return (
     <div
@@ -753,7 +746,7 @@ function UnsyncedLyrics({ lines, translationLines }: UnsyncedLyricsProps) {
   return (
     <ScrollArea
       type="always"
-      className="w-full h-full overflow-y-auto text-left font-semibold text-xl 2xl:text-2xl px-2 scroll-smooth"
+      className="w-full h-full overflow-y-auto overscroll-contain text-left font-semibold text-xl 2xl:text-2xl px-2 scroll-smooth [&_[data-radix-scroll-area-viewport]]:overscroll-contain"
       thumbClassName="secondary-thumb-bar"
       ref={lyricsBoxRef}
       data-vaul-no-drag

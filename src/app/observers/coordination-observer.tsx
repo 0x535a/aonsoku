@@ -1,6 +1,12 @@
+import {
+  decodeSnapshotSource as decodeSourceId,
+  encodeSnapshotSource as encodeSourceId,
+  hasCompanionPreview,
+} from "@aonsoku/core/coordination-shared";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "react-toastify";
+import { songlistHoldsCompanionPreview } from "@/companion/preview-song";
 import { buildPlaybackSnapshotFromNativeFullState } from "@/coordination/native-full-state-snapshot";
 import { projectPlaybackProgress } from "@/coordination/progress";
 import { useCoordinationStore } from "@/coordination/store";
@@ -24,36 +30,6 @@ import { getPlaybackCapabilities } from "@/utils/capabilities";
 import { logger } from "@/utils/logger";
 
 const SNAPSHOT_HEARTBEAT_MS = 10_000;
-
-// Encode a QueueSourceId into the snapshot's free-form sourceId string as
-// "<type>:<id>" so the receiver can reconstruct the source identity (album /
-// playlist / artist / genre / radio) and re-fetch the original ordered list
-// for unshuffle support. `null` source becomes `null`.
-function encodeSourceId(sourceId: QueueSourceId): string | null {
-  if (!sourceId) return null;
-  return `${sourceId.type}:${sourceId.id}`;
-}
-
-// Decode a snapshot sourceId string ("<type>:<id>") back to QueueSourceId.
-// Returns null when absent or unparseable.
-function decodeSourceId(raw: string | null | undefined): QueueSourceId {
-  if (!raw) return null;
-  const sep = raw.indexOf(":");
-  if (sep <= 0) return null;
-  const type = raw.slice(0, sep);
-  const id = raw.slice(sep + 1);
-  if (!id) return null;
-  if (
-    type === "album" ||
-    type === "playlist" ||
-    type === "artist" ||
-    type === "genre" ||
-    type === "radio"
-  ) {
-    return { type, id };
-  }
-  return null;
-}
 
 // Re-fetch the original ordered source list (album/playlist) from the
 // Navidrome/Subsonic API so the receiver can restore shuffle-off-to-original
@@ -250,6 +226,7 @@ function buildStorePlaybackSnapshot(
       : Math.max(0, state.playerProgress.progress),
     durationSeconds: song.duration ?? 0,
     isPlaying,
+    isWaiting: isPlaying && state.playerState.isBuffering,
     sampledAt: Date.now() / 1000,
     contextQueue: state.songlist.contextQueue.songs.map((s) => s.id),
     contextIndex: state.songlist.contextQueue.currentIndex,
@@ -268,6 +245,8 @@ function buildStorePlaybackSnapshot(
   };
 }
 
+/// The snapshot to publish, or null while the queue holds a Companion
+/// preview: previews stay on this device, so it withdraws its snapshot.
 async function buildPlaybackSnapshot(
   sessionId: string,
   song: ISong,
@@ -275,12 +254,18 @@ async function buildPlaybackSnapshot(
   shuffleEnabled: boolean,
   loopState: LoopState,
   volume: number,
-): Promise<PlaybackSnapshot> {
+): Promise<PlaybackSnapshot | null> {
+  if (songlistHoldsCompanionPreview(usePlayerStore.getState().songlist)) {
+    return null;
+  }
   if (getPlaybackCapabilities().supportsNativePlayback) {
     const availability = getNativeAudioPluginAvailability();
     if (availability.available) {
       try {
         const nativeState = await availability.plugin.getFullState();
+        if (hasCompanionPreview(nativeState, nativeState.currentSongId)) {
+          return null;
+        }
         const snapshot = buildPlaybackSnapshotFromNativeFullState(
           sessionId,
           nativeState,
@@ -327,6 +312,9 @@ export function CoordinationObserver() {
   const setLocalDeviceSnapshot = useCoordinationStore(
     (state) => state.setLocalDeviceSnapshot,
   );
+  const clearLocalDeviceSnapshot = useCoordinationStore(
+    (state) => state.clearLocalDeviceSnapshot,
+  );
   const { t } = useTranslation();
   const controlledDeviceId = useCoordinationStore(
     (state) => state.controlledDeviceId,
@@ -344,6 +332,13 @@ export function CoordinationObserver() {
   const sessionIdRef = useRef<string>(crypto.randomUUID());
   const generationRef = useRef<number>(1);
   const snapshotRevisionRef = useRef<number>(0);
+  // The server holds no snapshot of ours since the last withdrawal.
+  const withdrawnRef = useRef(false);
+
+  // A new connection may still hold a snapshot from before it.
+  useEffect(() => {
+    if (isConnected) withdrawnRef.current = false;
+  }, [isConnected]);
 
   const publishCurrentSnapshot = useCallback(() => {
     if (nativeCoordinationAvailable) return;
@@ -361,6 +356,17 @@ export function CoordinationObserver() {
       volume,
     )
       .then((snapshot) => {
+        if (!snapshot) {
+          // Companion previews stay on this device: peers stop seeing its
+          // playback until the queue is library-only again.
+          clearLocalDeviceSnapshot();
+          if (!withdrawnRef.current) {
+            withdrawnRef.current = true;
+            manager.withdrawSnapshot();
+          }
+          return;
+        }
+        withdrawnRef.current = false;
         snapshotRevisionRef.current++;
         setLocalDeviceSnapshot(
           snapshot,
@@ -386,6 +392,7 @@ export function CoordinationObserver() {
     volume,
     manager,
     setLocalDeviceSnapshot,
+    clearLocalDeviceSnapshot,
     nativeCoordinationAvailable,
   ]);
 
@@ -416,6 +423,16 @@ export function CoordinationObserver() {
     [publishCurrentSnapshot],
   );
 
+  // A controlling device stops its clock while this one waits for audio.
+  useEffect(
+    () =>
+      usePlayerStore.subscribe(
+        (state) => state.playerState.isBuffering,
+        publishCurrentSnapshot,
+      ),
+    [publishCurrentSnapshot],
+  );
+
   useEffect(() => {
     if (!isConnected || !currentSong || !isPlaying) return;
     const interval = setInterval(publishCurrentSnapshot, SNAPSHOT_HEARTBEAT_MS);
@@ -440,10 +457,16 @@ export function CoordinationObserver() {
     if (nativeCoordinationAvailable) return;
     if (!isConnected) return;
     const original = manager.callbacks.onRemoteCommand;
+    let pendingQueue = Promise.resolve();
+    let active = true;
     manager.callbacks.onRemoteCommand = (
       command: RemoteCommand,
       _sourceDeviceId: string,
     ) => {
+      // Companion previews stay on this device; nobody controls them.
+      if (songlistHoldsCompanionPreview(usePlayerStore.getState().songlist)) {
+        return;
+      }
       switch (command.type) {
         case "play":
           playerActions.setPlayingState(true);
@@ -472,14 +495,18 @@ export function CoordinationObserver() {
           playerActions.setVolume(command.volume * 100);
           break;
         case "set_shuffle": {
-          const nativeController = getNativeQueueController();
-          if (nativeController) {
-            nativeController.setShuffleState(command.enabled);
-            break;
-          }
-          if (command.enabled !== shuffleEnabled) {
-            playerActions.toggleShuffle();
-          }
+          const enabled = command.enabled;
+          pendingQueue = pendingQueue.then(() => {
+            if (!active) return;
+            const nativeController = getNativeQueueController();
+            if (nativeController) {
+              nativeController.setShuffleState(enabled);
+            } else if (
+              enabled !== usePlayerStore.getState().songlist.isShuffleActive
+            ) {
+              playerActions.toggleShuffle();
+            }
+          });
           break;
         }
         case "set_repeat": {
@@ -520,36 +547,41 @@ export function CoordinationObserver() {
           });
           break;
         case "play_at_index":
-          import("@/service/subsonic").then(({ subsonic }) => {
-            Promise.all(
-              command.song_ids.map((id) => subsonic.songs.getSong(id)),
-            )
-              .then((songs) => {
-                const valid = songs.filter(
-                  (s): s is NonNullable<typeof s> => !!s,
-                );
-                if (valid.length > 0) {
-                  const index = Math.max(
-                    0,
-                    Math.min(command.index, valid.length - 1),
-                  );
-                  playerActions.setSongList(
-                    valid,
-                    index,
-                    false,
-                    undefined,
-                    undefined,
-                    { bypassQueueConfirmation: true },
-                  );
-                }
-              })
-              .catch((err) =>
-                logger.error(
-                  "[CoordinationObserver] play_at_index failed:",
-                  err,
+          pendingQueue = pendingQueue
+            .then(async () => {
+              const { subsonic } = await import("@/service/subsonic");
+              const songs = await Promise.all(
+                command.song_ids.map((id) =>
+                  subsonic.songs.getSong(id).catch(() => undefined),
                 ),
               );
-          });
+              if (!active) return;
+              const requested = Math.max(
+                0,
+                Math.min(command.index, songs.length - 1),
+              );
+              const valid = songs.filter(
+                (song): song is NonNullable<typeof song> => !!song,
+              );
+              if (valid.length === 0) return;
+              const index = Math.min(
+                valid.length - 1,
+                songs.slice(0, requested).filter(Boolean).length,
+              );
+              playerActions.setSongList(
+                valid,
+                index,
+                false,
+                undefined,
+                undefined,
+                {
+                  bypassQueueConfirmation: true,
+                },
+              );
+            })
+            .catch((err) =>
+              logger.error("[CoordinationObserver] play_at_index failed:", err),
+            );
           break;
         case "play_album":
           import("@/service/subsonic").then(({ subsonic }) => {
@@ -662,15 +694,10 @@ export function CoordinationObserver() {
       }
     };
     return () => {
+      active = false;
       manager.callbacks.onRemoteCommand = original;
     };
-  }, [
-    isConnected,
-    manager,
-    nativeCoordinationAvailable,
-    playerActions,
-    shuffleEnabled,
-  ]);
+  }, [isConnected, manager, nativeCoordinationAvailable, playerActions]);
 
   // Handle prepare_relinquish: pause the local player (design §11.1 step 4-5).
   useEffect(() => {
@@ -681,6 +708,10 @@ export function CoordinationObserver() {
       transactionId: string,
       _expectedRevision: number,
     ) => {
+      // Previews never move to another device: no ack fails the handoff.
+      if (songlistHoldsCompanionPreview(usePlayerStore.getState().songlist)) {
+        return;
+      }
       playerActions.setPlayingState(false);
       if (currentSong) {
         const sessionId = sessionIdRef.current;
@@ -693,7 +724,9 @@ export function CoordinationObserver() {
           volume,
         )
           .then((finalSnapshot) => {
-            manager.sendRelinquishAck(transactionId, finalSnapshot);
+            if (finalSnapshot) {
+              manager.sendRelinquishAck(transactionId, finalSnapshot);
+            }
           })
           .catch((err) => {
             logger.error(

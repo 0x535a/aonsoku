@@ -1,69 +1,58 @@
-import {
-  ChevronRight,
-  EarthLock,
-  FileText,
-  Globe,
-  HardDrive,
-  Headphones,
-  LaptopIcon,
-  Paintbrush,
-  Server,
-  Share2,
-} from "lucide-react";
-import { ComponentType } from "react";
+import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  needsConnection,
+  useCompanionSettingsAvailability,
+} from "@/app/components/companion/settings/availability";
 import { MobilePageHeader } from "@/app/components/header/mobile-page-header";
-import { SettingsOptions } from "@/app/components/settings/options";
+import {
+  getSettingsOptionLabelKey,
+  normalizeSettingsOption,
+  SettingsOptionBadge,
+  SettingsOptionData,
+  SettingsPageId,
+  settingsOptionsList,
+} from "@/app/components/settings/options";
 import { Appearance } from "@/app/components/settings/pages/appearance";
 import { Audio } from "@/app/components/settings/pages/audio";
-import { Content } from "@/app/components/settings/pages/content";
 import { CrossDeviceSettings } from "@/app/components/settings/pages/cross-device";
 import { Desktop } from "@/app/components/settings/pages/desktop";
-import { Language } from "@/app/components/settings/pages/language";
-import { Privacy } from "@/app/components/settings/pages/privacy";
+import { General } from "@/app/components/settings/pages/general";
+import { Lyrics } from "@/app/components/settings/pages/lyrics";
 import { ServerSettings } from "@/app/components/settings/pages/server";
 import { Storage } from "@/app/components/settings/pages/storage";
-import { hasElectronBridge } from "@/utils/desktop";
+import { landOnCompanionSettings } from "@/store/companion-settings.store";
 
-interface CategoryItem {
-  id: SettingsOptions;
-  icon: ComponentType<{ className?: string }>;
-}
-
-const desktopOption: CategoryItem = { id: "desktop", icon: LaptopIcon };
-
-const categories: CategoryItem[] = [
-  { id: "server", icon: Server },
-  { id: "appearance", icon: Paintbrush },
-  { id: "language", icon: Globe },
-  { id: "audio", icon: Headphones },
-  { id: "content", icon: FileText },
-  { id: "storage", icon: HardDrive },
-  ...(hasElectronBridge() ? [desktopOption] : []),
-  { id: "cross-device", icon: Share2 },
-  { id: "privacy", icon: EarthLock },
-];
-
-const pages: Record<SettingsOptions, () => JSX.Element> = {
-  server: () => <ServerSettings />,
+const pages: Record<SettingsPageId, () => JSX.Element> = {
+  general: () => <General />,
   appearance: () => <Appearance />,
   audio: () => <Audio />,
-  language: () => <Language />,
-  content: () => <Content />,
+  lyrics: () => <Lyrics />,
+  server: () => <ServerSettings />,
   storage: () => <Storage />,
-  desktop: () => <Desktop />,
   "cross-device": () => <CrossDeviceSettings />,
-  privacy: () => <Privacy />,
+  desktop: () => <Desktop />,
 };
 
 export default function MobileSettings() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const currentPage = searchParams.get("page") as SettingsOptions | null;
+  // An old `?page=` that names a link never gets here: the route's loader
+  // redirects it.
+  const currentPage = normalizeSettingsOption(searchParams.get("page"));
+  const companion = useCompanionSettingsAvailability();
 
-  function openPage(id: SettingsOptions) {
-    setSearchParams({ page: id }, { replace: true });
+  function open(item: SettingsOptionData) {
+    if (item.kind === "link") {
+      if (item.id === "companion") {
+        landOnCompanionSettings(needsConnection(companion));
+      }
+      navigate(item.route);
+    } else {
+      setSearchParams({ page: item.id }, { replace: true });
+    }
   }
 
   function goBack() {
@@ -71,7 +60,7 @@ export default function MobileSettings() {
   }
 
   if (currentPage && pages[currentPage]) {
-    const title = t(`settings.options.${currentPage}`);
+    const title = t(getSettingsOptionLabelKey(currentPage));
     return (
       <div className="flex flex-col w-full">
         <MobilePageHeader
@@ -113,17 +102,25 @@ export default function MobileSettings() {
           </h1>
         </div>
         <div className="flex flex-col">
-          {categories.map((item) => (
+          {settingsOptionsList.map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => openPage(item.id)}
+              onClick={() => open(item)}
               className="flex items-center gap-3 px-4 py-3.5 active:bg-accent/50 border-b last:border-b-0"
             >
               <item.icon className="w-5 h-5 text-muted-foreground flex-shrink-0" />
-              <span className="flex-1 text-sm text-left">
-                {t(`settings.options.${item.id}`)}
+              <span className="flex min-w-0 flex-1 flex-col text-left">
+                <span className="text-sm">
+                  {t(getSettingsOptionLabelKey(item.id))}
+                </span>
+                {item.kind === "link" && (
+                  <span className="text-xs text-muted-foreground">
+                    {t(item.hintKey)}
+                  </span>
+                )}
               </span>
+              <SettingsOptionBadge id={item.id} />
               <ChevronRight className="w-4 h-4 text-muted-foreground" />
             </button>
           ))}

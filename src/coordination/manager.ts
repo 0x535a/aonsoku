@@ -1,3 +1,4 @@
+import { coordinationWebSocketUrl, normalizeCoordinationUrl } from "@aonsoku/core/coordination-shared";
 // Coordination manager — the top-level orchestration layer (design §5.2).
 // Owns the HTTP client, the coordination client (TS WebSocket on web,
 // native transport on Electron/iOS/Android — §5.2 multi-stack consistency), history
@@ -21,6 +22,11 @@ import {
   type StoredDeviceTokens,
 } from "./httpClient";
 import { HistoryOutbox } from "./outbox";
+import {
+  albumTrackCoversPreferences,
+  coordinationPreferenceScope,
+  PreferenceSync,
+} from "./preferences-sync";
 import {
   type CoordinationConfig,
   clearTokens as tsClearTokens,
@@ -74,6 +80,7 @@ const tsTokenStore: CoordinationTokenStore = {
 export interface CoordinationManagerCallbacks {
   onConnectionStateChange: (state: ConnectionState) => void;
   onDevicesChanged: (devices: DeviceDto[]) => void;
+  onSnapshotWithdrawn?: (deviceId: string) => void;
   onDeviceSnapshot: (
     deviceId: DeviceId,
     snapshot: PlaybackSnapshot,
@@ -123,6 +130,8 @@ export class CoordinationManager {
   /// or `NativeCoordinationClient` (Electron/iOS/Android).
   private coordClient: CoordinationClient | null = null;
   private outbox = new HistoryOutbox();
+  /// Account preferences synced through servers that support them.
+  private preferences = new PreferenceSync([albumTrackCoversPreferences]);
   private tokens: StoredDeviceTokens | null = null;
   private config: CoordinationConfig | null = null;
   private deviceId: DeviceId | null = null;
@@ -130,7 +139,8 @@ export class CoordinationManager {
     CoordinationCapability.HISTORY |
     CoordinationCapability.OBSERVE |
     CoordinationCapability.CONTROL |
-    CoordinationCapability.HANDOFF;
+    CoordinationCapability.HANDOFF |
+    CoordinationCapability.PREFERENCES;
   private outboxTimer: ReturnType<typeof setInterval> | null = null;
   private flushPromise: Promise<void> | null = null;
   private sessionGeneration = 0;
@@ -183,9 +193,13 @@ export class CoordinationManager {
   }
 
   async loadState(): Promise<void> {
-    // Pick the token/config store once at load time: native (Keychain/Keystore)
-    // when the plugin is available, IndexedDB/localStorage otherwise. We do
-    // NOT store in both — one store per runtime (design §6.3).
+    this.selectStorage();
+    this.config = await this.tokenStore.loadConfig();
+    this.tokens = await this.tokenStore.loadTokens();
+    this.deviceId = this.tokens?.deviceId ?? null;
+  }
+
+  private selectStorage(): void {
     if (isNativeCoordinationAvailable()) {
       const availability = getNativeCoordinationAvailability();
       if (availability.available) {
@@ -196,23 +210,20 @@ export class CoordinationManager {
       this.tokenStore = tsTokenStore;
       this.fetchImpl = fetch.bind(globalThis);
     }
-    this.config = await this.tokenStore.loadConfig();
-    this.tokens = await this.tokenStore.loadTokens();
-    if (this.config && this.tokens) {
-      const generation = this.sessionGeneration;
-      this.httpClient = new CoordinationHttpClient(
-        this.config.serverUrl,
-        this.fetchImpl,
-        async (tokens) => {
-          if (generation !== this.sessionGeneration) return;
-          this.tokens = tokens;
-          await this.tokenStore.saveTokens(tokens);
-        },
-        this.getRecoveryCredentials,
-      );
-      this.httpClient.setTokens(this.tokens);
-      this.deviceId = this.tokens.deviceId;
-    }
+  }
+
+  private createHttpClient(serverUrl: string): CoordinationHttpClient {
+    const generation = this.sessionGeneration;
+    return new CoordinationHttpClient(
+      serverUrl,
+      this.fetchImpl,
+      async (tokens) => {
+        if (generation !== this.sessionGeneration) return;
+        this.tokens = tokens;
+        await this.tokenStore.saveTokens(tokens);
+      },
+      this.getRecoveryCredentials,
+    );
   }
 
   async reconnect(): Promise<void> {
@@ -231,13 +242,21 @@ export class CoordinationManager {
       this.coordClient = null;
     }
 
+    if (!this.httpClient) {
+      this.httpClient = this.createHttpClient(this.config.serverUrl);
+      this.httpClient.setTokens(this.tokens);
+    }
     await this.openWebSocket();
     this.startOutboxProcessor();
   }
 
   async saveConfig(config: CoordinationConfig): Promise<void> {
-    this.config = config;
-    await this.tokenStore.saveConfig(config);
+    const serverUrl = normalizeCoordinationUrl(config.serverUrl);
+    if (!serverUrl) throw new Error("coordination: invalid server URL");
+    this.selectStorage();
+    const normalized = { ...config, serverUrl };
+    await this.tokenStore.saveConfig(normalized);
+    this.config = normalized;
   }
 
   async connect(
@@ -249,16 +268,7 @@ export class CoordinationManager {
     const generation = ++this.sessionGeneration;
     if (!this.config)
       throw new Error("coordination: server URL not configured");
-    this.httpClient = new CoordinationHttpClient(
-      this.config.serverUrl,
-      this.fetchImpl,
-      async (tokens) => {
-        if (generation !== this.sessionGeneration) return;
-        this.tokens = tokens;
-        await this.tokenStore.saveTokens(tokens);
-      },
-      this.getRecoveryCredentials,
-    );
+    this.httpClient = this.createHttpClient(this.config.serverUrl);
 
     // 1. Request a one-time challenge.
     const challenge = await this.httpClient.requestChallenge({
@@ -306,12 +316,14 @@ export class CoordinationManager {
   private async openWebSocket(): Promise<void> {
     if (!this.httpClient || !this.deviceId) return;
     const generation = this.sessionGeneration;
-    const wsUrl =
-      this.config!.serverUrl.replace(/^http/, "ws") + "/v1/realtime";
+    const serverUrl = this.config && normalizeCoordinationUrl(this.config.serverUrl);
+    if (!serverUrl) throw new Error("coordination: invalid server URL");
+    const wsUrl = coordinationWebSocketUrl(serverUrl);
     const cb: ConnectionCallbacks = {
       onStateChange: (s) => this.callbacks.onConnectionStateChange(s),
-      onWelcome: (deviceId) => {
+      onWelcome: (deviceId, _connectionId, negotiated) => {
         this.deviceId = deviceId;
+        this.startPreferenceSync(negotiated);
         this.refreshDevices().catch(() => {});
         // Bootstrap: fetch current online peer snapshots so the cross-device
         // panel shows A's live playback as soon as B connects, without
@@ -322,7 +334,11 @@ export class CoordinationManager {
         this.callbacks.onDevicesChanged(devices);
       },
       onSnapshotProjection: (env) => {
-        if (env.type === "snapshot_projection") {
+        if (env.type === "snapshot_withdrawn") {
+          this.deviceGenerations.delete(env.deviceId);
+          this.deviceSnapshotRevisions.delete(env.deviceId);
+          this.callbacks.onSnapshotWithdrawn?.(env.deviceId);
+        } else if (env.type === "snapshot_projection") {
           // Feed the generation cache so the stale-epoch retry path can
           // refresh without a server round-trip.
           this.deviceGenerations.set(env.deviceId, env.generation);
@@ -386,6 +402,9 @@ export class CoordinationManager {
           }
           this.callbacks.onHandoffFailed(env.transactionId, env.code);
         }
+      },
+      onPreferencesChanged: (env) => {
+        if (env.type === "preferences_changed") this.preferences.changed(env);
       },
       onSessionSuperseded: (env) => {
         if (env.type === "session_superseded") {
@@ -494,9 +513,33 @@ export class CoordinationManager {
     }
   }
 
+  /// Support is per connection: only a `welcome` that negotiated
+  /// PREFERENCES turns preference sync on (it stays local otherwise).
+  private startPreferenceSync(negotiated: number): void {
+    const httpClient = this.httpClient;
+    const serverUrl =
+      this.config && normalizeCoordinationUrl(this.config.serverUrl);
+    if (!httpClient || !serverUrl) {
+      this.preferences.disconnected();
+      return;
+    }
+    this.preferences.connected(
+      negotiated,
+      coordinationPreferenceScope(serverUrl, this.tokens?.accountId),
+      {
+        pull: (namespace, afterRevision) =>
+          httpClient.pullPreferences(namespace, afterRevision),
+        push: (operations) => httpClient.pushPreferences(operations),
+      },
+    );
+  }
+
   private startOutboxProcessor() {
     if (this.outboxTimer) return;
-    this.outboxTimer = setInterval(() => this.flushOutbox(), 10_000);
+    this.outboxTimer = setInterval(() => {
+      this.preferences.tick();
+      return this.flushOutbox();
+    }, 10_000);
   }
 
   async enqueueHistoryOperation(
@@ -571,8 +614,8 @@ export class CoordinationManager {
   async forgetCurrentDevice(): Promise<void> {
     await this.disconnect();
     this.deviceId = null;
-    await this.tokenStore.clearTokens();
-    await this.outbox.clear();
+    this.selectStorage();
+    await Promise.all([this.tokenStore.clearTokens(), this.outbox.clear()]);
   }
 
   async deleteAccount(): Promise<void> {
@@ -593,6 +636,12 @@ export class CoordinationManager {
       snapshotRevision,
       snapshot,
     );
+  }
+
+  /// Withdraws this device's published snapshot (a queue of Companion
+  /// previews stays on this device). Publishing again restores it.
+  withdrawSnapshot(): void {
+    this.coordClient?.withdrawSnapshot?.();
   }
 
   sendCommand(
@@ -758,6 +807,7 @@ export class CoordinationManager {
 
   async disconnect(): Promise<void> {
     this.sessionGeneration++;
+    this.preferences.disconnected();
     this.coordClient?.disconnect();
     this.coordClient = null;
     if (this.outboxTimer) {

@@ -1,3 +1,4 @@
+import AonsokuCoreGenerated
 import Foundation
 import Perception
 
@@ -46,35 +47,38 @@ public final class LibrarySyncStore {
     @PerceptionIgnored public let library: LibraryService
     @PerceptionIgnored public let settings: SettingsStore
     @PerceptionIgnored public let connectivity: any Connectivity
-    @PerceptionIgnored private var subscription: UUID?
     @PerceptionIgnored private var started = false
-    @PerceptionIgnored private var revisionPending = false
     @PerceptionIgnored private var lastForegroundSyncAt: Date?
+    /// A sync was running when the connection changed (see
+    /// `resumeAfterConnectionChange()`): if it fails, it is run once more.
+    @PerceptionIgnored private var retriesAfterFailure = false
     @PerceptionIgnored private var syncCompleted: (@MainActor () -> Void)?
-    @PerceptionIgnored private let operations: LibrarySyncOperations
+    @PerceptionIgnored private let coreSync: @Sendable () async throws -> SyncClient
+    @PerceptionIgnored private let coreSyncDate: @Sendable () async throws -> Date?
+    @PerceptionIgnored private let coverArtRepository: LibraryRepository
+    /// The account's track-cover albums, whose song covers are cached too.
+    /// Set by the app model.
+    @PerceptionIgnored weak var trackCovers: AlbumTrackCoverStore?
+    @PerceptionIgnored private var coreTask: Task<Void, Never>?
+    @PerceptionIgnored private var coreMode: SyncRunPayloadMode = .full
     @PerceptionIgnored private let now: @Sendable () -> Date
 
-    public init(library: LibraryService, settings: SettingsStore, connectivity: any Connectivity) {
-        self.library = library
-        self.settings = settings
-        self.connectivity = connectivity
-        operations = LibrarySyncOperations(library: library)
-        now = { Date() }
-    }
-
-    init(
-        library: LibraryService,
-        settings: SettingsStore,
-        connectivity: any Connectivity,
-        operations: LibrarySyncOperations,
-        now: @escaping @Sendable () -> Date
+    public init(
+        library: LibraryService, settings: SettingsStore, connectivity: any Connectivity,
+        coreSync: @escaping @Sendable () async throws -> SyncClient,
+        coreSyncDate: @escaping @Sendable () async throws -> Date?,
+        coverArtRepository: LibraryRepository
     ) {
         self.library = library
         self.settings = settings
         self.connectivity = connectivity
-        self.operations = operations
-        self.now = now
+        self.coreSync = coreSync
+        self.coreSyncDate = coreSyncDate
+        self.coverArtRepository = coverArtRepository
+        now = { Date() }
     }
+
+    deinit { coreTask?.cancel() }
 
     public var isSyncing: Bool { phase.isActive }
 
@@ -87,51 +91,39 @@ public final class LibrarySyncStore {
     public func start() {
         guard !started else { return }
         started = true
-        subscription = operations.subscribe { [weak self] event in
-            Task { @MainActor [weak self] in
-                self?.handle(event)
-            }
-        }
-
-        let availability = operations.availability()
-        lastSyncedAt = availability.lastSyncedAt.map {
-            Date(timeIntervalSince1970: TimeInterval($0) / 1_000)
-        }
-        guard connectivity.isOnline, !connectivity.isMetered else { return }
-        if availability.available {
-            operations.syncIncremental(options())
-        } else {
-            operations.syncAll(options())
-        }
+        runCoreSync(nil)
     }
 
     /// Unsubscribes and cancels any sync (sign-out).
     public func stop() {
-        if let subscription {
-            operations.unsubscribe(subscription)
-        }
-        subscription = nil
         started = false
-        revisionPending = false
-        operations.cancel()
+        retriesAfterFailure = false
+        coreTask?.cancel()
+        coreTask = nil
+        lastSyncedAt = nil
+        lastForegroundSyncAt = nil
         phase = .idle
         operation = nil
     }
 
     /// Full sync of every song (Settings "Sync now").
-    public func syncNow() {
+    public func syncNow() { syncAll() }
+
+    public func syncAll() {
         guard connectivity.isOnline else { return }
-        operations.syncAll(options())
+        runCoreSync(.full)
     }
 
     /// Incremental sync (pull to refresh, settings changes).
     public func syncIncremental() {
         guard connectivity.isOnline else { return }
-        operations.syncIncremental(options())
+        runCoreSync(.incremental)
     }
 
     public func cancel() {
-        operations.cancel()
+        coreTask?.cancel()
+        coreTask = nil
+        retriesAfterFailure = false
         phase = .cancelled
         operation = nil
     }
@@ -142,95 +134,205 @@ public final class LibrarySyncStore {
         let reference = lastForegroundSyncAt ?? lastSyncedAt
         if let reference, now().timeIntervalSince(reference) <= 5 * 60 { return }
         lastForegroundSyncAt = now()
-        operations.syncIncremental(options())
+        syncIncremental()
     }
 
-    func handle(_ event: LibraryEvent) {
-        switch event {
-        case let .syncStateChanged(state):
-            operation = state.isSyncing ? state.phase : nil
-            switch state.phase {
-            case "connecting":
-                phase = .waitingForConnection
-            case "done":
-                phase = .done
-                lastSyncedAt = now()
-                lastForegroundSyncAt = lastSyncedAt
-                syncCompleted?()
-            case "cancelled":
-                phase = .cancelled
-            case "error":
-                phase = .failed(state.message ?? "Library sync failed")
-            case "coverArt":
-                phase = .coverArt(
-                    processed: state.processedItems,
-                    total: state.totalItems
-                )
-            default:
-                phase = state.isSyncing
-                    ? .syncing(
-                        tier: state.tier,
-                        processed: state.processedItems,
-                        total: state.totalItems
-                    )
-                    : .idle
-            }
-        case .dataChanged:
-            guard !revisionPending else { return }
-            revisionPending = true
-            Task { @MainActor [weak self] in
-                await Task.yield()
-                guard let self, revisionPending else { return }
-                revisionPending = false
-                revision += 1
+    /// The machine woke or the network moved to another interface (a Mac
+    /// keeps running through both), so a sync cut off by it, or one that
+    /// failed before it, may succeed now. A sync still running is left alone,
+    /// but run again once if it then fails; one that failed is run again at
+    /// once; otherwise this is a return to the foreground (an incremental
+    /// sync, at most every five minutes). Nothing runs offline, on a metered
+    /// network or before `start()`, like every automatic sync, and calling
+    /// this repeatedly starts at most one sync.
+    func resumeAfterConnectionChange() {
+        guard started, connectivity.isOnline, !connectivity.isMetered else { return }
+        if isSyncing {
+            retriesAfterFailure = true
+        } else if case .failed = phase {
+            runAgainAfterConnectionChange()
+        } else {
+            handleForeground()
+        }
+    }
+
+    /// Runs the sync that failed again and shows it as started right away,
+    /// not when the engine's first event arrives: a second change before then
+    /// has to find a sync under way instead of the failure it replaces, or it
+    /// would start another. The engine reports "connecting" first for the
+    /// same reason, and ends every sync with done, cancelled or an error.
+    private func runAgainAfterConnectionChange() {
+        lastForegroundSyncAt = now()
+        runCoreSync(coreMode)
+        phase = .waitingForConnection
+        operation = "connecting"
+    }
+
+    private func runCoreSync(_ requestedMode: SyncRunPayloadMode?) {
+        coreTask?.cancel()
+        let canSync = requestedMode != nil || (connectivity.isOnline && !connectivity.isMetered)
+        if canSync {
+            phase = .waitingForConnection
+            operation = "connecting"
+        }
+        coreTask = Task { [weak self, coreSyncDate] in
+            do {
+                let mode: SyncRunPayloadMode
+                if let requestedMode {
+                    mode = requestedMode
+                } else {
+                    let date = try await coreSyncDate()
+                    try Task.checkCancellation()
+                    self?.lastSyncedAt = date
+                    guard canSync else { return }
+                    mode = date == nil ? .full : .incremental
+                }
+                self?.coreMode = mode
+                let client = try await coreSync()
+                try Task.checkCancellation()
+                for try await progress in client.run(.init(mode: mode)) {
+                    try Task.checkCancellation()
+                    guard let self else { return }
+                    if progress.phase == .done { try await syncCoreCoverArt() }
+                    try Task.checkCancellation()
+                    handleCoreProgress(progress)
+                }
+                if !Task.isCancelled, self?.isSyncing == true {
+                    self?.operation = nil
+                    self?.phase = .cancelled
+                }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                operation = nil
+                phase = error is CancellationError ? .cancelled : .failed(coreStoreError(error).localizedDescription)
+                retrySyncCutOffByConnectionChange()
             }
         }
+    }
+
+    private func syncCoreCoverArt() async throws {
+        guard let options = options().coverArt else { return }
+        let ids = try await coverArtRepository.coreCoverArtIDs(
+            useAlbumCoverForSongs: options.useAlbumCoverForSongs,
+            trackCoverAlbumIds: options.trackCoverAlbumIds
+        )
+        try await Self.downloadCoverArt(
+            ids, options: options, cachedCoverSize: { [library] in library.coverSize(id: $0)?.coverSize },
+            download: { [library] id, size in _ = try await library.downloadCover(id: id, size: size) }
+        ) { processed, total in
+            guard !Task.isCancelled else { return }
+            operation = "coverArt"
+            phase = .coverArt(processed: processed, total: total)
+        }
+    }
+
+    // MARK: - Cover art
+
+    private static func downloadCoverArt(
+        _ identifiers: [String], options: LibrarySyncOptions.CoverArt,
+        cachedCoverSize: @Sendable (String) -> String?,
+        download: @escaping @Sendable (String, String) async throws -> Void,
+        progress: (Int, Int) async -> Void
+    ) async throws {
+        let total = identifiers.count
+        var processed = 0
+        var pending: [String] = []
+        pending.reserveCapacity(total)
+
+        for id in identifiers {
+            if coverSize(cachedCoverSize(id), satisfies: options.size) {
+                processed += 1
+            } else {
+                pending.append(id)
+            }
+        }
+        await progress(processed, total)
+
+        let concurrency = min(max(options.concurrency, 1), 8)
+        for offset in stride(from: 0, to: pending.count, by: concurrency) {
+            try Task.checkCancellation()
+            let batch = Array(pending[offset..<min(offset + concurrency, pending.count)])
+            let size = options.size
+            let failures = await withTaskGroup(of: (String, String?).self) { group in
+                for id in batch {
+                    group.addTask {
+                        do {
+                            try Task.checkCancellation()
+                            try await download(id, size)
+                            return (id, nil)
+                        } catch is CancellationError {
+                            return (id, "cancelled")
+                        } catch {
+                            return (id, error.localizedDescription)
+                        }
+                    }
+                }
+                var values: [(String, String?)] = []
+                for await value in group { values.append(value) }
+                return values
+            }
+            try Task.checkCancellation()
+            for (id, failure) in failures {
+                if let failure, failure != "cancelled" {
+                    NativeLogger.shared.error(
+                        "cover download failed for \(id): \(failure)",
+                        source: "Sync"
+                    )
+                }
+                processed += 1
+                await progress(processed, total)
+            }
+        }
+    }
+
+    private static func coverSize(_ cached: String?, satisfies requested: String) -> Bool {
+        guard let cached else { return false }
+        if let cachedPixels = Int(cached), let requestedPixels = Int(requested) {
+            return cachedPixels >= requestedPixels
+        }
+        return cached == requested
+    }
+
+    private func handleCoreProgress(_ progress: SyncProgress) {
+        operation = progress.isSyncing ? progress.phase.rawValue : nil
+        switch progress.phase {
+        case .done:
+            phase = .done
+            retriesAfterFailure = false
+            lastSyncedAt = now()
+            lastForegroundSyncAt = lastSyncedAt
+            revision += 1
+            syncCompleted?()
+        case .cancelled:
+            phase = .cancelled
+            retriesAfterFailure = false
+        case .idle:
+            break
+        default:
+            phase = .syncing(tier: progress.tier?.rawValue,
+                             processed: Int(progress.processedItems), total: Int(progress.totalItems))
+        }
+    }
+
+    /// Runs the sync once more when the one that just failed was running as
+    /// the connection changed, if the connection allows automatic syncs.
+    private func retrySyncCutOffByConnectionChange() {
+        guard retriesAfterFailure else { return }
+        retriesAfterFailure = false
+        guard started, connectivity.isOnline, !connectivity.isMetered else { return }
+        runAgainAfterConnectionChange()
     }
 
     private func options() -> LibrarySyncOptions {
         let cache = settings.settings.cache
         return LibrarySyncOptions(
-            includeFullSongs: true,
             coverArt: cache.syncCoverArt
                 ? LibrarySyncOptions.CoverArt(
                     concurrency: cache.coverArtConcurrency,
-                    useAlbumCoverForSongs: settings.settings.playback.useAlbumCoverForSongs
+                    useAlbumCoverForSongs: settings.settings.playback.useAlbumCoverForSongs,
+                    trackCoverAlbumIds: trackCovers?.albumIds ?? []
                 )
                 : nil
         )
-    }
-}
-
-struct LibrarySyncOperations: @unchecked Sendable {
-    var availability: @Sendable () -> LibraryAvailability
-    var subscribe: @Sendable (@escaping LibraryService.EventHandler) -> UUID
-    var unsubscribe: @Sendable (UUID) -> Void
-    var syncAll: @Sendable (LibrarySyncOptions) -> Void
-    var syncIncremental: @Sendable (LibrarySyncOptions) -> Void
-    var cancel: @Sendable () -> Void
-
-    init(library: LibraryService) {
-        availability = { library.availability() }
-        subscribe = { library.subscribe($0) }
-        unsubscribe = { library.unsubscribe($0) }
-        syncAll = { library.syncAll(options: $0) }
-        syncIncremental = { library.syncIncremental(options: $0) }
-        cancel = { library.cancelSync() }
-    }
-
-    init(
-        availability: @escaping @Sendable () -> LibraryAvailability,
-        subscribe: @escaping @Sendable (@escaping LibraryService.EventHandler) -> UUID,
-        unsubscribe: @escaping @Sendable (UUID) -> Void,
-        syncAll: @escaping @Sendable (LibrarySyncOptions) -> Void,
-        syncIncremental: @escaping @Sendable (LibrarySyncOptions) -> Void,
-        cancel: @escaping @Sendable () -> Void
-    ) {
-        self.availability = availability
-        self.subscribe = subscribe
-        self.unsubscribe = unsubscribe
-        self.syncAll = syncAll
-        self.syncIncremental = syncIncremental
-        self.cancel = cancel
     }
 }

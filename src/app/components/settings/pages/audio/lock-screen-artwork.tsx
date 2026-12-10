@@ -21,7 +21,6 @@ import {
   SelectValue,
 } from "@/app/components/ui/select";
 import { Switch } from "@/app/components/ui/switch";
-import { isMacArtworkAvailable } from "@/native/artwork/tauri";
 import {
   type ArtworkOptions,
   type ArtworkTier,
@@ -29,7 +28,6 @@ import {
   lockScreenArtwork,
 } from "@/native/audio/lock-screen-artwork";
 import { formatBytes } from "@/utils/formatBytes";
-import { MacArtworkDiagnostics } from "./macos-artwork-diagnostics";
 
 const queryKey = ["native-dynamic-cover-settings"];
 const activeStatuses = new Set([
@@ -76,17 +74,16 @@ export function LockScreenArtworkSettings() {
   if (!available) return null;
   const state = query.data;
   const prefix = "settings.audio.lockScreenArtwork";
-  const mac = isMacArtworkAvailable();
   const disabled = !state?.supported || configure.isPending;
 
   return (
     <Root>
       <Header>
         <HeaderTitle>
-          {t(`${prefix}.${mac ? "macGroup" : "group"}`)}
+          {t(`${prefix}.group`)}
         </HeaderTitle>
         <HeaderDescription>
-          {t(`${prefix}.${mac ? "macDescription" : "description"}`)}
+          {t(`${prefix}.description`)}
         </HeaderDescription>
       </Header>
       {query.isPending && (
@@ -133,7 +130,7 @@ export function LockScreenArtworkSettings() {
               <ContentItem>
                 <ContentItemTitle
                   info={t(
-                    `${prefix}.${mac ? "macImmersiveInfo" : "immersiveInfo"}`,
+                    `${prefix}.immersiveInfo`,
                   )}
                 >
                   {t(`${prefix}.immersive`)}
@@ -261,13 +258,13 @@ export function LockScreenArtworkSettings() {
           </ContentItem>
           <ContentItem>
             <ContentItemTitle
-              info={t(`${prefix}.${mac ? "macWifiInfo" : "wifiInfo"}`)}
+              info={t(`${prefix}.wifiInfo`)}
             >
-              {t(`${prefix}.${mac ? "macWifiOnly" : "wifiOnly"}`)}
+              {t(`${prefix}.wifiOnly`)}
             </ContentItemTitle>
             <ContentItemForm>
               <Switch
-                aria-label={t(`${prefix}.${mac ? "macWifiOnly" : "wifiOnly"}`)}
+                aria-label={t(`${prefix}.wifiOnly`)}
                 checked={state.options.wifiOnly}
                 disabled={disabled}
                 onCheckedChange={(wifiOnly) => configure.mutate({ wifiOnly })}
@@ -320,7 +317,6 @@ export function LockScreenArtworkSettings() {
           </p>
         </Content>
       )}
-      <MacArtworkDiagnostics />
       <ContentSeparator />
     </Root>
   );

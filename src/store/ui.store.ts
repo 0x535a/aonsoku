@@ -36,6 +36,13 @@ export const useUiStore = createWithEqualityFn<IUiContext>()(
                 state.sidebar.width = DEFAULT_SIDEBAR_WIDTH;
               });
             },
+            collapsedSections: { library: false, playlists: false },
+            toggleSection: (section) => {
+              set((state) => {
+                state.sidebar.collapsedSections[section] =
+                  !state.sidebar.collapsedSections[section];
+              });
+            },
           },
           rightPanel: {
             width: DEFAULT_RIGHT_PANEL_WIDTH,
@@ -78,6 +85,26 @@ export const useUiStore = createWithEqualityFn<IUiContext>()(
               });
             },
           },
+          accountDialogs: {
+            shortcutsOpen: false,
+            setShortcutsOpen: (open: boolean) => {
+              set((state) => {
+                state.accountDialogs.shortcutsOpen = open;
+              });
+            },
+            toggleShortcuts: () => {
+              set((state) => {
+                state.accountDialogs.shortcutsOpen =
+                  !state.accountDialogs.shortcutsOpen;
+              });
+            },
+            aboutOpen: false,
+            setAboutOpen: (open: boolean) => {
+              set((state) => {
+                state.accountDialogs.aboutOpen = open;
+              });
+            },
+          },
         })),
         {
           name: "ui_store",
@@ -94,6 +121,7 @@ export const useUiStore = createWithEqualityFn<IUiContext>()(
           sidebar: {
             isCollapsed: state.sidebar.isCollapsed,
             width: state.sidebar.width,
+            collapsedSections: state.sidebar.collapsedSections,
           },
           rightPanel: {
             width: state.rightPanel.width,
@@ -124,3 +152,5 @@ export const useSongInfo = () => useUiStore((state) => state.songInfo);
 export const useSidebar = () => useUiStore((state) => state.sidebar);
 export const useRightPanel = () => useUiStore((state) => state.rightPanel);
 export const useMobileSearch = () => useUiStore((state) => state.mobileSearch);
+export const useAccountDialogs = () =>
+  useUiStore((state) => state.accountDialogs);

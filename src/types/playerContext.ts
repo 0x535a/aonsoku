@@ -1,27 +1,15 @@
+import {
+  RendererLoopState as LoopState,
+  type RendererContextQueue,
+  type RendererQueueSource,
+} from "@aonsoku/core/queue";
 import { LanControlMessageType, RemoteDeviceInfo } from "./lanControl";
 import { Radio } from "./responses/radios";
 import { ISong } from "./responses/song";
 
-export enum LoopState {
-  Off = 0,
-  All = 1,
-  One = 2,
-}
-
-export type QueueSourceId =
-  | { type: "album"; id: string }
-  | { type: "playlist"; id: string }
-  | { type: "radio"; id: string }
-  | { type: "artist"; id: string }
-  | { type: "genre"; id: string }
-  | null;
-
-export interface IContextQueue {
-  songs: ISong[];
-  currentIndex: number;
-  sourceId: QueueSourceId;
-  sourceName: string | null;
-}
+export { RendererLoopState as LoopState } from "@aonsoku/core/queue";
+export type QueueSourceId = RendererQueueSource;
+export type IContextQueue = RendererContextQueue<ISong>;
 
 export interface IUserQueue {
   songs: ISong[];
@@ -243,6 +231,11 @@ export interface IPlayerActions {
   checkActiveSong: (id: string) => boolean;
   playNextSong: () => void;
   playPrevSong: () => void;
+  /**
+   * Goes back to the previous song even when the current one has played for
+   * more than three seconds, as the player bar's track swipe does.
+   */
+  playPrevSongNow: () => void;
   hasNextSong: () => boolean;
   hasPrevSong: () => boolean;
   isPlayingOneSong: () => boolean;
@@ -270,11 +263,13 @@ export interface IPlayerActions {
     sourceId?: QueueSourceId | { albumId: string } | { playlistId: string },
     sourceName?: string,
   ) => void;
-  removeSongFromQueue: (
-    id: string,
-    tier?: QueueTier,
-    queueIndex?: number,
-  ) => void;
+  /**
+   * Adds songs to the end of the playing list, keeping the current song:
+   * a Companion station refilling itself. Ignored while controlling another
+   * device.
+   */
+  appendToContextQueue: (songs: ISong[]) => void;
+  removeSongFromQueue: (id: string, tier?: QueueTier) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   setMainDrawerState: (state: boolean) => void;
   setQueueState: (state: boolean) => void;

@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import github.realtvop.aonsoku.LocalAppGraph
-import github.realtvop.aonsoku.data.coordination.CoordinationApiException
 import github.realtvop.aonsoku.data.coordination.CoordinationConnection
 import github.realtvop.aonsoku.data.coordination.DeviceDto
 import github.realtvop.aonsoku.data.parseIsoTimestamp
@@ -195,6 +194,12 @@ fun CrossDeviceSettings() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (state.rejectedSavedConfig) {
+                        ErrorNotice(connectFailed)
+                        OutlinedButton(onClick = { confirmDisconnect = true }, enabled = !connecting) {
+                            Text(t("settings.crossDevice.disconnectShort"))
+                        }
+                    }
                     Button(onClick = ::connect, enabled = !connecting) {
                         if (connecting) {
                             LoadingIndicator(modifier = Modifier.size(20.dp), color = LocalContentColor.current)
@@ -476,7 +481,4 @@ private fun RenameDeviceDialog(device: DeviceDto, onDismiss: () -> Unit, onRenam
     )
 }
 
-private fun Throwable.describe(): String = when (this) {
-    is CoordinationApiException -> "$code: $message"
-    else -> message ?: javaClass.simpleName
-}
+private fun Throwable.describe(): String = message ?: javaClass.simpleName

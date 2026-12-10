@@ -10,37 +10,27 @@ public struct LibrarySyncOptions: Hashable, Sendable {
         /// Songs use their album's cover, so song covers are skipped and
         /// every album id is cached too.
         public var useAlbumCoverForSongs: Bool
+        /// Albums whose songs keep their own covers; with
+        /// `useAlbumCoverForSongs` their songs' covers are cached as well.
+        public var trackCoverAlbumIds: Set<String>
         /// Requested pixel size.
         public var size: String
 
-        public init(concurrency: Int = 4, useAlbumCoverForSongs: Bool = false, size: String = "700") {
+        public init(
+            concurrency: Int = 4, useAlbumCoverForSongs: Bool = false,
+            trackCoverAlbumIds: Set<String> = [], size: String = "700"
+        ) {
             self.concurrency = concurrency
             self.useAlbumCoverForSongs = useAlbumCoverForSongs
+            self.trackCoverAlbumIds = trackCoverAlbumIds
             self.size = size
         }
     }
 
-    /// Fetches every song, not only starred and recent ones.
-    public var includeFullSongs: Bool
     /// nil skips the cover art phase.
     public var coverArt: CoverArt?
 
-    public init(includeFullSongs: Bool = true, coverArt: CoverArt? = nil) {
-        self.includeFullSongs = includeFullSongs
+    public init(coverArt: CoverArt? = nil) {
         self.coverArt = coverArt
-    }
-}
-
-extension LibraryService {
-    /// Syncs every tier regardless of freshness, then cover art when
-    /// requested. Progress arrives as `syncStateChanged` events; the cover
-    /// art phase reports `phase == "coverArt"`.
-    public func syncAll(options: LibrarySyncOptions) {
-        syncAll(with: options)
-    }
-
-    /// Syncs tiers that are no longer fresh, then cover art when requested.
-    public func syncIncremental(options: LibrarySyncOptions) {
-        syncIncremental(with: options)
     }
 }

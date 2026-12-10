@@ -32,7 +32,7 @@
         "title": "Oj, inga album här!"
       },
       "filter": {
-        "artist": "Konstnär",
+        "artist": "Artist",
         "discography": "Diskografi",
         "favorites": "Favoriter",
         "genre": "Genre",
@@ -42,12 +42,7 @@
         "recentlyAdded": "Nyligen tillagt",
         "recentlyPlayed": "Spelades nyligen",
         "releaseYear": "Utgivningsår",
-        "search": "Sök",
-        "label": "Filtrera",
-        "year": {
-          "oldest": "Äldst först",
-          "newest": "Nyaste först"
-        }
+        "search": "Sök"
       },
       "genre": {
         "label": "Välj en genre…",
@@ -64,7 +59,6 @@
     },
     "more": {
       "discography": "Artistdiskografi",
-      "genreTitle": "Mer från {{genre}}",
       "listTitle": "Mer från denna artist"
     },
     "table": {
@@ -77,13 +71,14 @@
       "play": "Spela {{artist}} radio",
       "shuffle": "Spela {{artist}} radio i shuffle-läge"
     },
-    "headline": "Konstnär",
+    "headline": "Artist",
     "info": {
       "albumsCount_one": "{{count}} album",
       "albumsCount_other": "{{count}} album"
     },
     "recentAlbums": "Senaste albumen",
     "relatedArtists": "Relaterade artister",
+    "latestRelease": "Senaste utgåvan",
     "topSongs": "Populär"
   },
   "command": {
@@ -117,6 +112,9 @@
     "notFound": "Hittades inte"
   },
   "favorites": {
+    "playlistTitle": "Favoritlåtar",
+    "noAlbums": "Inga favoritalbum än",
+    "noArtists": "Inga favoritartister än",
     "buttons": {
       "play": "Spela {{name}}",
       "shuffle": "Spela {{name}} i blandad ordning"
@@ -141,9 +139,7 @@
     "switchButton": "Byt till storspelare",
     "selectLyrics": "Textinställningar",
     "dynamicArtwork": "Dynamiskt albumomslag",
-    "dynamicArtworkInfo": "Använd uppslukande omslagsvideor i helskärmsspelaren. Oberoende av konstverk på låsskärmen.",
-    "queueShuffling": "Blanda uppspelning",
-    "close": "Stäng"
+    "dynamicArtworkInfo": "Använd uppslukande omslagsvideor i helskärmsspelaren. Oberoende av konstverk på låsskärmen."
   },
   "generic": {
     "beta": "Beta",
@@ -159,17 +155,13 @@
         "list": "Lista",
         "poster": "Affisch"
       }
-    },
-    "cancel": "Avbryt",
-    "moveUp": "Flytta upp",
-    "moveDown": "Flytta ned"
+    }
   },
   "home": {
     "explore": "Utforska",
     "mostPlayed": "Mest spelad",
     "recentlyAdded": "Nyligen tillagd",
-    "recentlyPlayed": "Nyligen spelad",
-    "pinned": "Fäst"
+    "recentlyPlayed": "Nyligen spelad"
   },
   "lanControl": {
     "remote": {
@@ -270,8 +262,7 @@
     "about": "Om",
     "language": "Språk",
     "server": "Server",
-    "serverLogout": "Logga ut",
-    "account": "Konto"
+    "serverLogout": "Logga ut"
   },
   "mobile": {
     "access_recommendation": "Vänligen öppna den från en dator eller surfplatta.",
@@ -320,9 +311,7 @@
     },
     "removeDownload": "Ta bort nedladdning",
     "removeFromQueue": "Ta bort från kön",
-    "unlike": "Ta bort like",
-    "pin": "Fäst till Hem",
-    "unpin": "Lossa från hemmet"
+    "unlike": "Ta bort like"
   },
   "player": {
     "noRadioPlaying": "Ingen radio spelar",
@@ -354,19 +343,8 @@
       "unstar": "Avstjärnmarkera aktuell låt",
       "volume": {
         "mute": "Tysta",
-        "unmute": "Återställ ljud",
-        "label": "Volym"
+        "unmute": "Återställ ljud"
       }
-    },
-    "sleepTimer": {
-      "tooltip": "Insomningstimer",
-      "title": "Insomningstimer",
-      "endOfTrack": "Slut på aktuellt spår",
-      "minutes": "{{count}} min",
-      "remaining": "{{time}} kvar",
-      "cancel": "Avbryt timer",
-      "minutes_one": "{{count}} min",
-      "minutes_other": "{{count}} min"
     }
   },
   "playlist": {
@@ -506,146 +484,13 @@
     "status": "Status"
   },
   "settings": {
-    "crossDevice": {
-      "playback": {
-        "otherDevices": "Spelar på andra enheter",
-        "showDevices": "Visa enheter",
-        "fetchingSong": "Hämtar låt...",
-        "unknownTrack": "Okänd låt",
-        "online": "Online",
-        "offline": "Offline-läge",
-        "continue": "Fortsätt",
-        "exitControl": "Avsluta fjärrstyrning",
-        "remoteControl": "Fjärrstyrning",
-        "relay": "Överför uppspelning",
-        "peerDevice": "fjärrenhet",
-        "controllingDevice": "Styr {{name}}",
-        "continueConfirmTitle": "Vill du fortsätta spela här?",
-        "continueConfirmDesc": "Detta kommer att ersätta den aktiva lokala uppspelningen på den här enheten.",
-        "currentLocal": "Spelas på den här enheten",
-        "thisDevice": "Denna enhet",
-        "liveDevices": "Enheter online",
-        "offlineSnapshots": "Återuppta uppspelningen från en offlineenhet",
-        "willContinue": "Fortsätt från {{name}}"
-      },
-      "connect": "Anslut",
-      "never": "Aldrig",
-      "device": {
-        "save": "Spara",
-        "cancel": "Avbryt",
-        "current": "Aktuell enhet",
-        "lastOnline": "Senast online {{time}}",
-        "rename": "Döpa om",
-        "revoke": "Återkalla",
-        "renamed": "Enheten har bytt namn",
-        "revoked": "Enheten återkallad"
-      },
-      "delete": "Ta bort",
-      "deleteConfirm": {
-        "description": "Denna åtgärd kan inte ångras.",
-        "title": "Ta bort all koordinationsdata?"
-      },
-      "title": "Mellan enheter",
-      "description": "Synkronisera historiken och fortsätt uppspelningen på dina enheter.",
-      "setup": {
-        "title": "Anslut den här enheten till servern",
-        "description": "Använd samma koordinationsserver på varje enhet du vill hålla synkroniserad.",
-        "requirement": "Dina aktuella musikserveruppgifter används endast för att auktorisera den här enheten."
-      },
-      "serverUrl": {
-        "label": "Koordinationsserverns URL",
-        "info": "URL till din koordinationsserver."
-      },
-      "identityUrl": {
-        "label": "Identitets-URL",
-        "info": "Webbadressen till din Navidrome/Subsonic-server."
-      },
-      "deviceName": {
-        "label": "Enhetens namn",
-        "info": "Ett igenkännbart namn för den här enheten.",
-        "placeholder": "Min enhet"
-      },
-      "retry": "Försöka igen",
-      "status": "Anslutningsstatus",
-      "statusInfo": "Den här enheten förblir tillgänglig för uppspelning när den är ansluten.",
-      "currentDevice": "Aktuell enhet",
-      "disconnectShort": "Koppla från",
-      "connectionState": {
-        "label": "Anslutningsstatus",
-        "disconnected": "Osammanhängande",
-        "connecting": "Ansluter",
-        "authenticating": "Autentiseras",
-        "connected": "Ansluten",
-        "error": "Fel",
-        "reconnecting": "Återansluter…"
-      },
-      "lastSync": {
-        "label": "Senaste synkronisering"
-      },
-      "error": {
-        "label": "Fel",
-        "missingFields": "Fyll i alla fält",
-        "connectFailed": "Anslutning misslyckades",
-        "disconnectedDescription": "Fjärrenheter är inte tillgängliga förrän koordinationsservern återansluter.",
-        "unconfiguredTitle": "Uppspelning över flera enheter",
-        "unconfiguredDescription": "Anslut till koordinationsserver"
-      },
-      "disconnect": "Koppla bort den här enheten",
-      "connected": "Ansluten",
-      "disconnected": "Osammanhängande",
-      "devices": "Registrerade enheter",
-      "deviceCount": "{{count}} enheter",
-      "devicesDescription": "Byt namn på enheter så att de är lätta att känna igen, eller återkalla gamla sessioner.",
-      "deleteData": {
-        "label": "Radera all koordinationsdata",
-        "info": "Ta bort ditt konto och all synkroniserad data från koordinationsservern."
-      },
-      "disconnectConfirm": {
-        "title": "Koppla bort den här enheten?",
-        "description": "Detta stoppar synkronisering över flera enheter på den här enheten."
-      },
-      "revokeConfirm": {
-        "title": "Återkalla enheten?",
-        "description": "Är du säker på att du vill återkalla åtkomst för {{name}}?"
-      },
-      "deleted": "Samordningsdata raderade",
-      "toast": {
-        "relaySuccess": "Överlämningen lyckades!",
-        "relayFailed": "Handoff misslyckades: {{code}}",
-        "exitRemoteControl": "Stoppad fjärruppspelningskontroll",
-        "remoteControlSuccess": "Fjärrkontroll: {{name}}",
-        "preparingRelay": "Förbereder överlämning...",
-        "sessionSuperseded": "Den här sessionen har tagits över av {{deviceName}}, uppspelningen pausad."
-      },
-      "handoffError": {
-        "targetOffline": "Enheten gick offline.",
-        "snapshotExpired": "Den uppspelningsbilden är för gammal för att fortsätta.",
-        "handoffConflict": "En annan handoff tog redan denna session.",
-        "sourceChanged": "Källan ändrades innan den kunde överföras.",
-        "sourcePauseTimeout": "Källenheten bekräftade inte att uppspelningen pausades före deadline.",
-        "unsupportedMedia": "Den här mediatypen kan inte fortsätta på en annan enhet.",
-        "deviceRevoked": "Den här enheten får inte längre använda synkronisering över flera enheter.",
-        "protocolIncompatible": "Uppdatera SZ Music på en eller flera enheter.",
-        "forbidden": "Den här enheten kan inte kontrolleras eller överföras just nu.",
-        "fallback": "Handoff misslyckades: {{reason}}"
-      },
-      "handoff": {
-        "prepare": "Förbereder ljudspåret...",
-        "relinquish": "Pausar källenhet...",
-        "commit": "Fortsätter uppspelningen här...",
-        "committed": "Överlämningen lyckades!",
-        "processing": "Synkroniserar uppspelning..."
-      },
-      "deviceCount_one": "{{count}} enhet",
-      "deviceCount_other": "{{count}} enheter"
-    },
     "accounts": {
       "discord": {
         "description": "Dela din aktuella låt med vänner på Discord.",
         "enabled": {
           "label": "Aktivera integration"
         },
-        "group": "Discord rik närvaro"
+        "group": "Discord Rich Presence"
       }
     },
     "appearance": {
@@ -659,25 +504,15 @@
           "info": "Om den är aktiverad kommer appen automatiskt att gå in i helskärmsläge när du öppnar den stora spelaren.",
           "label": "Aktivera automatisk helskärm"
         },
-        "group": "Allmänt",
-        "usePointerCursors": {
-          "label": "Använd pekare",
-          "info": "När aktiverat, visar pekare för interaktiva element; när den är inaktiverad reduceras pekarmarkörerna för att matcha inbyggda appupplevelser."
-        }
+        "group": "Allmänt"
       },
       "queue": {
         "colors": {
-          "info": "När detta är aktiverat används den dominerande färgen på det aktuella albumomslaget som bakgrundsfärg.",
-          "label": "Aktivera dynamisk bakgrundsfärg",
-          "intensity": "Bakgrundsfärgens intensitet"
+          "info": "Si activé, l'application utilisera la couleur dominante de la pochette de l'album actuel comme couleur de fond.",
+          "label": "Activer la couleur de fond dynamique"
         },
-        "description": "Anpassa kön och sidan med sångtexter.",
-        "group": "Kö och sångtexter"
-      },
-      "colors": {
-        "queue": {
-          "intensity": "Bakgrundsfärgens intensitet"
-        }
+        "description": "Personnaliser la page de la file d'attente et des paroles.",
+        "group": "File d'attente et paroles"
       }
     },
     "audio": {
@@ -747,22 +582,22 @@
           "label": "Läge",
           "track": "Spårförstärkning"
         },
-        "preAmp": "Förförstärkning (dB)"
+        "preAmp": "PreAmp (dB)"
       },
       "hapticFeedback": {
-        "description": "Styr vibrationsfeedback när du interagerar med appen.",
+        "description": "Control vibration feedback when interacting with the app.",
         "enabled": {
-          "info": "När den är aktiverad kommer enheten att vibrera när du drar köobjekt på mobilen.",
-          "label": "Aktivera haptisk feedback"
+          "info": "When enabled, the device will vibrate when dragging queue items on mobile.",
+          "label": "Enable haptic feedback"
         },
-        "group": "Haptisk feedback"
+        "group": "Haptic Feedback"
       },
       "pip": {
-        "group": "Bild-i-bild",
-        "description": "Styr hur appen svarar på bild-i-bild-förfrågningar från webbläsaren.",
+        "group": "Picture-in-Picture",
+        "description": "Control how the app responds to picture-in-picture requests from the browser.",
         "acceptBrowserRequest": {
-          "label": "Acceptera PiP-förfrågningar från webbläsaren",
-          "info": "När den är aktiverad kommer appen att svara på bild-i-bild-förfrågningar från webbläsaren. När den är inaktiverad kan minispelaren endast öppnas manuellt via PiP-knappen."
+          "label": "Accept browser PiP requests",
+          "info": "When enabled, the app will respond to picture-in-picture requests from the browser. When disabled, the mini-player can only be opened manually via the PiP button."
         }
       },
       "lockScreenArtwork": {
@@ -813,13 +648,8 @@
         "motionSpeed": "Rörelsehastighet",
         "motionSpeedInfo": "Loop i 24 FPS: 0,5× / 0,75× / 1× / 1,5× / 2× motsvarar 12 / 8 / 6 / 4 / 3 sekunder.",
         "motionDefault": "standard",
-        "macGroup": "Uppslukande omslag",
         "disableProtection": "Inaktivera resursskydd",
         "disableProtectionInfo": "Tillåt generering och uppspelning trots värme, lågeffektläge eller minnestryck, utan automatisk modellnedgradering. Detta kan öka värme- och batterianvändningen och kan få iOS att avsluta appen. Systemgränser, bakgrundslivscykel och Reduce Motion gäller fortfarande.",
-        "macImmersiveInfo": "Förbered omslagsvideor med sömlöst förlängda kanter för återanvändning av musikspelaren.",
-        "macWifiOnly": "Hämta modeller endast via nätverk utan databegränsning",
-        "macWifiInfo": "Använd Wi-Fi och Ethernet endast utan databegränsning eller begränsad anslutning. Stäng av för att även tillåta nätverk med databegränsning.",
-        "macDescription": "Skapa uppslukande omslagsvideor lokalt på macOS. Nedladdning av modeller på begäran; förberedda videor kan återanvändas av spelaren.",
         "depthPreview": "Normaliserad djupkarta",
         "diagnostics": "macOS konstverk diagnostik"
       }
@@ -883,7 +713,7 @@
         "checking": "Söker efter uppdateringar...",
         "checkingManually": "Söker efter uppdateringar...",
         "currentVersion": {
-          "info": "Versionen av SZ Music du kör för närvarande.",
+          "info": "Versionen av Aonsoku du kör för närvarande.",
           "label": "Aktuell version"
         },
         "description": "Sök efter och installera appuppdateringar.",
@@ -917,12 +747,11 @@
       "language": "Språk och region",
       "privacy": "Integritet & säkerhet",
       "server": "Server",
-      "storage": "Offline upplevelse",
-      "cross-device": "Mellan enheter"
+      "storage": "Offline upplevelse"
     },
     "privacy": {
       "services": {
-        "description": "Hantera de externa tjänster som SZ Music kan komma åt.",
+        "description": "Hantera de externa tjänster som Aonsoku kan komma åt.",
         "group": "Externa tjänster",
         "lrclib": {
           "info": "LRCLIB används för att hitta låttexter.",
@@ -951,8 +780,9 @@
       },
       "group": "Server",
       "locked": "Server-URL-inställningarna är låsta av denna distribution.",
+      "keepLocalData": "Behåll det lokala biblioteket och nedladdningarna när adressen till samma server ändras",
       "primaryUrl": {
-        "info": "Server-URL:en SZ Music försöker först när appen startar.",
+        "info": "Server-URL:en Aonsoku försöker först när appen startar.",
         "label": "Primär URL",
         "placeholder": "https://your-server.example.com"
       },
@@ -988,12 +818,10 @@
           "all": "Alla",
           "audio": "Ljud",
           "cover": "Omslagsbild",
-          "explicit": "Manuellt sparat",
+          "explicit": "Explicit",
           "lru": "LRU",
           "playlist": "Spellista",
-          "smart": "Smart",
-          "immersive-static": "Statiskt omslag med djupkänsla",
-          "immersive-dynamic": "Animerat omslag med djupkänsla"
+          "smart": "Smart"
         },
         "group": "Cachehanterare",
         "list": {
@@ -1010,16 +838,8 @@
           "type_album": "Album",
           "type_audio": "Ljud",
           "type_cover": "Omslag",
-          "type_playlist": "Spellista",
-          "type_immersive-static": "Statiskt omslag med djupkänsla",
-          "type_immersive-dynamic": "Animerat omslag med djupkänsla"
-        },
-        "videoInfo": "Uppslukande videor är separata från modellfiler. Videor som används är skyddade; genererade videor kan byggas om.",
-        "refresh": "Uppdatera",
-        "clearVideos": "Ta bort omslagsvideor med djupkänsla",
-        "videoCleared": "Raderade {{deleted}} videor; behållit {{retained}} filer som används.",
-        "inUse": "I bruk",
-        "motionParameters": "Amplitud {{amplitude}}× · Hastighet {{speed}}×"
+          "type_playlist": "Spellista"
+        }
       },
       "coverArt": {
         "clear": "Rensa omslagsbildscache",
@@ -1077,6 +897,8 @@
         "enabled": "Aktivera smarta nedladdningar",
         "group": "Smarta nedladdningar",
         "rule": {
+          "favoriteAlbums": "Låtar från favoritalbum",
+          "favoriteArtists": "Låtar av favoritartister",
           "favoritePlaylists": "Favoritspellistor",
           "favoriteSongs": "Favoritlåtar"
         }
@@ -1140,8 +962,7 @@
             "description": "Album- · artist- · spellistebilder"
           }
         },
-        "downloading": "Laddar ner {{count}} låtar",
-        "libraryCachingInfoIos": "Bibliotekscache krävs och är alltid aktiverat på iOS för att stödja offlineuppspelning."
+        "downloading": "Laddar ner {{count}} låtar"
       }
     }
   },
@@ -1154,7 +975,7 @@
       "title": "Kortkommandon för tangentbord"
     },
     "navigation": {
-      "label": "Navigering"
+      "label": "Navigation"
     },
     "playback": {
       "label": "Uppspelning",
@@ -1176,6 +997,8 @@
     "favorites": "Favoriter",
     "home": "Hem",
     "library": "Bibliotek",
+    "edit": "Redigera",
+    "done": "Klar",
     "miniSearch": "Sök",
     "playlists": "Spellista",
     "radios": "Radio",
@@ -1214,7 +1037,7 @@
       "albumCount": "Antal album",
       "albumGain": "Albumförstärkning",
       "albumPeak": "Albumtopp",
-      "artist": "Konstnär",
+      "artist": "Artist",
       "bitDepth": "Bitdjup",
       "bitrate": "Bithastighet",
       "bpm": "BPM",
@@ -1276,10 +1099,10 @@
     "light": "Ljusläge",
     "marmalade-beaver": "Marmalade Beaver",
     "material-theme": "Material Tema",
-    "modeDark": "Mörkläge",
-    "modeLabel": "Läge",
-    "modeLight": "Ljusläge",
-    "modeSystem": "Systemläge",
+    "modeDark": "Dark",
+    "modeLabel": "Mode",
+    "modeLight": "Light",
+    "modeSystem": "System",
     "monokai-pro": "Monokai Pro",
     "night-owl-light": "Nattuggla Ljus",
     "noctis-lilac": "Noctis Lila",
@@ -1291,9 +1114,7 @@
     "vim-dark-soft": "Vim Mörk Mjuk",
     "vue-dark": "Utsikt Mörk",
     "cool": "Cool",
-    "huacat-pink": "Huacat Pink",
-    "materialYou": "Temafärg för Material You",
-    "materialYouInfo": "Använd dynamiska färger baserat på systemets bakgrundsbild (Android 12+)."
+    "huacat-pink": "Huacat Pink"
   },
   "time": {
     "days_one": "{{days}} dag",
@@ -1337,26 +1158,13 @@
       "serverDisabled": "Använd en anpassad texttjänst för att välja fler texter",
       "empty": "Inga anpassade textkandidater hittades.",
       "searchTitle": "Låttitel",
-      "searchArtist": "Konstnär",
+      "searchArtist": "Artist",
       "search": "Sök",
       "select": "Välj",
       "selected": "Vald",
       "currentSelection": "Aktuellt val: {{title}} av {{artist}}",
       "lyricsId": "ID: {{id}}",
-      "noPreview": "Ingen förhandsvisning tillgänglig.",
-      "offsetReset": "Återställ",
-      "saveError": "Det gick inte att spara valda texter.",
-      "disableLyrics": "Stäng av texter",
-      "lyricsDisabled": "Texten avstängd",
-      "offsetLabel": "Timing offset för texter",
-      "offsetHint": "Positiva offsetvärden fördröjer sångtexten.",
-      "hasRomaji": "Romaji"
+      "noPreview": "Ingen förhandsvisning tillgänglig."
     }
-  },
-  "navigation": {
-    "back": "Tillbaka"
-  },
-  "common": {
-    "noResults": "Ingen resultat hittades."
   }
 }

@@ -1,3 +1,4 @@
+#if canImport(CarPlay) && canImport(UIKit)
 import CarPlay
 import ImageIO
 import UIKit
@@ -27,8 +28,8 @@ public final class CarPlayTemplateController: NSObject, @preconcurrency CPNowPla
     private var downloads: CPListTemplate?
     private weak var queueTemplate: CPListTemplate?
 
-    public init(library: CarPlayLibraryProvider = CarPlayLibraryProvider(), playback: AudioService = AppServices.shared.audio) {
-        self.library = library
+    public init(library: CarPlayLibraryProvider? = nil, playback: AudioService = AppServices.shared.audio) {
+        self.library = library ?? playback.carPlayLibrary
         self.playback = playback
         super.init()
     }
@@ -505,3 +506,4 @@ public final class CarPlayTemplateController: NSObject, @preconcurrency CPNowPla
 
     private func text(_ key: String) -> String { CarPlayText.text(key) }
 }
+#endif

@@ -1,10 +1,16 @@
+import {
+  buildPlaybackSnapshotFromNativeFullState,
+  COORDINATION_PROTOCOL_VERSION,
+  decodeSnapshotSource,
+  hasCompanionPreview,
+  isCoordinationRepeatMode,
+  normalizeNativeRemoteCommand,
+} from "@aonsoku/core/coordination-shared";
 import { randomUUID } from "node:crypto";
 import type {
   NativeFullState,
   NativeQueueSong,
-  NativeQueueSourceId,
 } from "@aonsoku/audio-contract";
-import { buildPlaybackSnapshotFromNativeFullState } from "../../../../src/coordination/native-full-state-snapshot";
 import type {
   Envelope,
   PlaybackSnapshot,
@@ -38,6 +44,8 @@ export class DesktopCoordinationPlayback {
   private epoch = 0;
   private controlling = false;
   private superseded = false;
+  /** The server holds no snapshot of ours since the last withdrawal. */
+  private withdrawn = false;
   private pending: { transactionId: string; before: NativeFullState } | null =
     null;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -66,6 +74,7 @@ export class DesktopCoordinationPlayback {
           "queueStateChanged",
           "queueContentsChanged",
           "systemVolumeChanged",
+          "bufferingChanged",
         ].includes(eventName)
       ) {
         this.schedulePublish();
@@ -75,6 +84,8 @@ export class DesktopCoordinationPlayback {
 
   start(): void {
     this.connected = true;
+    // The server may still hold a snapshot from before the connection.
+    this.withdrawn = false;
     if (!this.heartbeat)
       this.heartbeat = setInterval(() => this.schedulePublish(), 10_000);
     this.schedulePublish();
@@ -120,7 +131,14 @@ export class DesktopCoordinationPlayback {
             try {
               if (this.controlling)
                 throw new Error("device is controlling another player");
-              await this.execute(envelope.command);
+              // Companion previews stay on this device: it publishes no
+              // snapshot for them and takes no remote control over them.
+              const current = await audio.getFullState();
+              if (hasCompanionPreview(current, current.currentSongId))
+                throw new Error("device is playing Companion previews");
+              const command = normalizeNativeRemoteCommand(envelope.command);
+              if (!command) throw new Error("Invalid playback command");
+              await this.execute(command);
               result = { status: "ok" };
             } catch (error) {
               result = {
@@ -234,7 +252,7 @@ export class DesktopCoordinationPlayback {
 
   private send(message: Record<string, unknown>, epoch = this.epoch): void {
     if (this.connected && epoch === this.epoch)
-      this.options.send({ version: 1, messageId: randomUUID(), ...message });
+      this.options.send({ version: COORDINATION_PROTOCOL_VERSION, messageId: randomUUID(), ...message });
   }
 
   private async rollback(before: NativeFullState): Promise<void> {
@@ -277,7 +295,6 @@ export class DesktopCoordinationPlayback {
       await this.options.audio.getFullState(),
     );
     if (
-      !snapshot ||
       epoch !== this.epoch ||
       !this.connected ||
       this.controlling ||
@@ -285,6 +302,17 @@ export class DesktopCoordinationPlayback {
       this.superseded
     )
       return;
+    if (!snapshot) {
+      // Nothing to share: no current song, or a queue holding Companion
+      // previews, which stay on this device. Peers stop seeing this
+      // device's playback until it publishes again.
+      if (!this.withdrawn) {
+        this.withdrawn = true;
+        this.send({ type: "withdraw_snapshot" });
+      }
+      return;
+    }
+    this.withdrawn = false;
     this.state.revision++;
     this.options.saveState({ ...this.state });
     this.send({
@@ -354,7 +382,7 @@ export class DesktopCoordinationPlayback {
     const user = snapshot.userQueue.map(
       (id) => byId.get(id) as NativeQueueSong,
     );
-    const sourceId = decodeSourceId(snapshot.sourceId);
+    const sourceId = decodeSnapshotSource(snapshot.sourceId);
     let originals = context;
     if (sourceId?.type === "album" || sourceId?.type === "playlist") {
       try {
@@ -431,10 +459,10 @@ export class DesktopCoordinationPlayback {
       case "set_shuffle":
         return audio.setShuffle({ enabled: command.enabled });
       case "set_repeat": {
-        if (!["off", "one", "all"].includes(command.mode))
+        if (!isCoordinationRepeatMode(command.mode))
           throw new Error("invalid repeat mode");
         return audio.setRepeatMode({
-          mode: command.mode as "off" | "one" | "all",
+          mode: command.mode,
         });
       }
       case "clear_queue":
@@ -536,12 +564,4 @@ export class DesktopCoordinationPlayback {
       }
     }
   }
-}
-
-function decodeSourceId(value: string | null): NativeQueueSourceId | null {
-  const [type, ...rest] = (value ?? "").split(":");
-  const id = rest.join(":");
-  if (!id || !["album", "playlist", "artist", "genre", "radio"].includes(type))
-    return null;
-  return { type: type as NativeQueueSourceId["type"], id };
 }

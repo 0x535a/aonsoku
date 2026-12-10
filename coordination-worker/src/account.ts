@@ -1,9 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyOperation, mergeLegacy, operationInput } from "./history";
+import {
+  applyPreferences,
+  preferenceOperations,
+  pullPreferences,
+} from "./preferences";
 import type {
   Envelope,
   LegacyImportRequest,
+  PreferencePushResponse,
 } from "./protocol";
-import { applyOperation, mergeLegacy, operationInput } from "./history";
 import { type Attachment, GRACE, OFFLINE_TTL, Realtime } from "./realtime";
 import {
   ApiError,
@@ -428,6 +434,23 @@ export class AccountCoordinator extends DurableObject<Env, unknown> {
       await this.scheduleAlarm();
       return json({ mergedSongIds, isFirstDevice: current.length === 0 });
     }
+    if (request.method === "GET" && path === "/v1/preferences")
+      return json(pullPreferences(this.store, this.meta(), url.searchParams));
+    if (request.method === "POST" && path === "/v1/preferences") {
+      const operations = preferenceOperations((await body(request)).operations);
+      const { namespaces, ...response } = applyPreferences(
+        this.store,
+        operations,
+      );
+      // Preference records never expire, so no alarm is scheduled here.
+      if (namespaces.length)
+        this.realtime.broadcastPreferences(
+          device.id,
+          response.latestRevision,
+          namespaces,
+        );
+      return json(response satisfies PreferencePushResponse);
+    }
     fail("not_found", "route not found", 404);
   }
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
@@ -467,6 +490,7 @@ export class AccountCoordinator extends DurableObject<Env, unknown> {
           type: "error",
           code: e.code,
           reason: e.message,
+          requestId: message?.messageId,
         });
         if (message?.type === "relinquish_ack") {
           const txn = this.store.get<Handoff>(
@@ -513,6 +537,7 @@ export class AccountCoordinator extends DurableObject<Env, unknown> {
       "tombstone:",
       "grant:",
       "superseded:",
+      "handoff-outcome:",
     ])
       for (const value of this.store.list<Timed>(prefix))
         next = Math.min(next, value.expires);
@@ -550,6 +575,7 @@ export class AccountCoordinator extends DurableObject<Env, unknown> {
       "tombstone:",
       "grant:",
       "superseded:",
+      "handoff-outcome:",
     ])
       for (const { key, value } of this.store.entries<Timed>(prefix))
         if (value.expires <= now) this.store.delete(key);

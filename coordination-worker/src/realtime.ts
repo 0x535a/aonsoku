@@ -1,9 +1,10 @@
-import type {
-  CoordinationErrorCode,
-  DeviceDto,
-  Envelope,
-  Payload,
-  PlaybackSnapshot,
+import {
+  CoordinationCapability,
+  type CoordinationErrorCode,
+  type DeviceDto,
+  type Envelope,
+  type Payload,
+  type PlaybackSnapshot,
 } from "./protocol";
 import { ApiError, fail, integer, uuid } from "./security";
 import { type Device, type Handoff, type Session, Store } from "./store";
@@ -23,6 +24,13 @@ interface AckRoute {
   target: string;
   expires: number;
 }
+interface HandoffOutcome {
+  txn: Handoff;
+  generation: number;
+  final: PlaybackSnapshot;
+  expires: number;
+}
+
 export const OFFLINE_TTL = 8 * 3600_000;
 export const GRACE = 45_000;
 
@@ -67,7 +75,12 @@ export class Realtime {
   }
   to(deviceId: string, payload: Payload, extra: Partial<Envelope> = {}) {
     const ws = this.socket(deviceId);
-    if (ws) this.send(ws, payload, extra);
+    if (!ws) return;
+    try {
+      this.send(ws, payload, extra);
+    } catch {
+      // The socket can close between lookup and send. Committed outcomes are replayable.
+    }
   }
   device(id: string): Device {
     const d = this.store.get<Device>(`device:${uuid(id)}`);
@@ -92,6 +105,32 @@ export class Realtime {
     for (const ws of this.sockets())
       if (this.attachment(ws).joined)
         this.send(ws, { type: "devices_changed", devices });
+  }
+  // After a preference write, tells the account's other devices that
+  // negotiated PREFERENCES to pull; the writer already has its results.
+  broadcastPreferences(
+    sourceDeviceId: string,
+    latestRevision: number,
+    namespaces: string[],
+  ) {
+    for (const ws of this.sockets()) {
+      const a = this.attachment(ws);
+      if (
+        !a.joined ||
+        a.deviceId === sourceDeviceId ||
+        !(a.capabilities & CoordinationCapability.PREFERENCES)
+      )
+        continue;
+      try {
+        this.send(ws, {
+          type: "preferences_changed",
+          latestRevision,
+          namespaces,
+        });
+      } catch {
+        // A closing socket catches up by pulling on its next welcome.
+      }
+    }
   }
   projection(s: Session): Payload {
     return {
@@ -142,15 +181,58 @@ export class Realtime {
   }
   failHandoff(txn: Handoff, code: CoordinationErrorCode) {
     this.store.delete(`handoff:${txn.id}`);
-    this.to(txn.target, {
+    const result = {
       type: "handoff_failed",
       transactionId: txn.id,
       code,
+    } as const;
+    this.to(txn.target, result);
+    if (txn.phase === "relinquish") this.to(txn.source, result);
+  }
+
+  private sendOutcome(
+    deviceId: string,
+    { txn, generation, final }: HandoffOutcome,
+  ) {
+    const routing = {
+      sessionId: txn.sessionId,
+      expectedGeneration: generation,
+    };
+    if (deviceId === txn.target) {
+      this.to(
+        deviceId,
+        {
+          type: "handoff_committed",
+          transactionId: txn.id,
+          newGeneration: generation,
+          snapshot: final,
+        },
+        { ...routing, sourceDeviceId: txn.source },
+      );
+    } else if (deviceId === txn.source) {
+      this.to(
+        deviceId,
+        {
+          type: "handoff_relinquished",
+          transactionId: txn.id,
+          newGeneration: generation,
+          transferredToDevice: txn.target,
+        },
+        routing,
+      );
+    }
+  }
+
+  private sendRelinquishDeadline(txn: Handoff) {
+    this.to(txn.target, {
+      type: "handoff_relinquish_pending",
+      transactionId: txn.id,
+      deadline: Math.ceil(txn.deadline / 1000),
     });
   }
+
   commit(txn: Handoff, final: PlaybackSnapshot) {
-    let generation = 0;
-    this.store.transaction(() => {
+    const outcome = this.store.transaction(() => {
       const current = this.store.get<Session>(`session:${txn.sessionId}`);
       if (
         !current ||
@@ -165,7 +247,8 @@ export class Realtime {
         final.sessionId !== current.id
       )
         fail("source_changed", "source playback changed");
-      generation = current.generation + 1;
+      const generation = current.generation + 1;
+      const expires = Date.now() + 7 * 86400_000;
       current.generation = generation;
       current.transferredTo = txn.target;
       current.snapshot = final;
@@ -182,29 +265,20 @@ export class Realtime {
         expires: Date.now() + 7 * 86400_000,
       });
       this.store.delete(`handoff:${txn.id}`);
+      const outcome = { txn, generation, final, expires };
+      this.store.set(`handoff-outcome:${txn.id}`, outcome);
+      return outcome;
     });
-    this.to(
-      txn.target,
-      {
-        type: "handoff_committed",
-        transactionId: txn.id,
-        newGeneration: generation,
-        snapshot: final,
-      },
-      {
-        sourceDeviceId: txn.source,
-        sessionId: txn.sessionId,
-        expectedGeneration: generation,
-      },
-    );
+    this.sendOutcome(txn.target, outcome);
+    this.sendOutcome(txn.source, outcome);
     this.to(
       txn.source,
       {
         type: "session_superseded",
-        supersededGeneration: generation,
+        supersededGeneration: outcome.generation,
         transferredToDevice: txn.target,
       },
-      { sessionId: txn.sessionId, expectedGeneration: generation },
+      { sessionId: txn.sessionId, expectedGeneration: outcome.generation },
     );
   }
   handle(ws: WebSocket, env: Envelope) {
@@ -218,7 +292,8 @@ export class Realtime {
         fail("forbidden", "hello device mismatch");
       integer(env.capabilities, 0, 0xffffffff);
       a.joined = true;
-      a.capabilities = env.capabilities & 15;
+      // HISTORY | OBSERVE | CONTROL | HANDOFF | PREFERENCES
+      a.capabilities = env.capabilities & 31;
       ws.serializeAttachment(a);
       this.send(ws, {
         type: "welcome",
@@ -242,6 +317,19 @@ export class Realtime {
     }
     if (env.type === "request_snapshots") {
       this.replay(ws);
+      return;
+    }
+    if (env.type === "withdraw_snapshot") {
+      this.store.transaction(() => {
+        for (const session of this.store.list<Session>("session:"))
+          if (session.deviceId === a.deviceId && !session.transferredTo)
+            this.store.delete(`session:${session.id}`);
+      });
+      for (const peer of this.sockets()) {
+        const observer = this.attachment(peer);
+        if (peer === ws || (observer.joined && (observer.capabilities & 2)))
+          this.send(peer, { type: "snapshot_withdrawn", deviceId: a.deviceId }, { messageId: env.messageId });
+      }
       return;
     }
     if (env.type === "snapshot") {
@@ -341,7 +429,12 @@ export class Realtime {
         const s = this.activeSession(env.targetDeviceId);
         if (s && s.generation !== env.expectedGeneration)
           fail("stale_epoch", "session generation mismatch");
-        if (this.store.get(`ack:${env.messageId}`))
+        const route = this.store.get<AckRoute>(`ack:${env.messageId}`);
+        if (
+          route &&
+          route.expires > Date.now() &&
+          (route.source !== a.deviceId || route.target !== env.targetDeviceId)
+        )
           fail("bad_message", "command ID already pending");
         this.store.set(`ack:${env.messageId}`, {
           source: a.deviceId,
@@ -357,7 +450,7 @@ export class Realtime {
             expectedGeneration: env.expectedGeneration,
             command: c,
           } as Envelope,
-          { sourceDeviceId: a.deviceId },
+          { sourceDeviceId: a.deviceId, sessionId: s?.id },
         );
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
@@ -434,10 +527,60 @@ export class Realtime {
           snapshot: s.snapshot,
           generation: s.generation,
           snapshotRevision: s.snapshotRevision,
-          deadline: Math.floor(txn.deadline / 1000),
+          deadline: Math.ceil(txn.deadline / 1000),
         },
         { sourceDeviceId: txn.source, sessionId: txn.sessionId },
       );
+      return;
+    }
+    if (env.type === "handoff_status_request") {
+      const id = uuid(env.transactionId);
+      const outcome = this.store.get<HandoffOutcome>(`handoff-outcome:${id}`);
+      if (outcome) {
+        this.sendOutcome(a.deviceId, outcome);
+        return;
+      }
+      const txn = this.store.get<Handoff>(`handoff:${id}`);
+      if (txn && txn.source !== a.deviceId && txn.target !== a.deviceId)
+        fail("forbidden", "not a handoff participant");
+      if (txn?.phase === "relinquish") {
+        if (txn.deadline <= Date.now())
+          this.failHandoff(txn, "source_pause_timeout");
+        else
+          this.send(ws, {
+            type: "handoff_relinquish_pending",
+            transactionId: id,
+            deadline: Math.ceil(txn.deadline / 1000),
+          });
+      } else {
+        const sessionId = env.sourceSessionId;
+        const superseded =
+          sessionId &&
+          this.store.get<{ target: string; generation: number }>(
+            `superseded:${uuid(sessionId)}:${a.deviceId}`,
+          );
+        if (
+          superseded &&
+          env.sourceGeneration != null &&
+          superseded.generation > env.sourceGeneration
+        ) {
+          this.send(
+            ws,
+            {
+              type: "session_superseded",
+              supersededGeneration: superseded.generation,
+              transferredToDevice: superseded.target,
+            },
+            { sessionId },
+          );
+        } else {
+          this.send(ws, {
+            type: "handoff_failed",
+            transactionId: id,
+            code: "source_pause_timeout",
+          });
+        }
+      }
       return;
     }
     if (env.type === "target_ready") {
@@ -451,15 +594,28 @@ export class Realtime {
       this.device(sourceId);
       if (sourceId === a.deviceId)
         fail("bad_message", "cannot handoff to self");
+      const outcome = this.store.get<HandoffOutcome>(
+        `handoff-outcome:${env.transactionId}`,
+      );
+      if (outcome) {
+        if (outcome.txn.target !== a.deviceId)
+          fail("forbidden", "not the handoff target");
+        this.sendOutcome(a.deviceId, outcome);
+        return;
+      }
       const prior = this.store.get<Handoff>(`handoff:${env.transactionId}`);
       if (
         prior &&
         (prior.target !== a.deviceId ||
           prior.source !== sourceId ||
           prior.sessionId !== env.sessionId ||
-          prior.phase !== "candidate")
+          prior.generation !== env.generation)
       )
         fail("handoff_conflict", "transaction mismatch");
+      if (prior?.phase === "relinquish") {
+        this.sendRelinquishDeadline(prior);
+        return;
+      }
       const s = this.store.get<Session>(`session:${env.sessionId}`);
       if (!s || s.deviceId !== sourceId || s.transferredTo)
         fail("handoff_conflict", "source unavailable");
@@ -495,13 +651,14 @@ export class Realtime {
         this.commit(txn, s.snapshot);
       } else {
         this.store.set(`handoff:${txn.id}`, txn);
+        this.sendRelinquishDeadline(txn);
         this.send(
           source,
           {
             type: "prepare_relinquish",
             transactionId: txn.id,
             expectedSnapshotRevision: txn.snapshotRevision,
-            deadline: Math.floor(txn.deadline / 1000),
+            deadline: Math.ceil(txn.deadline / 1000),
           },
           { sessionId: s.id, expectedGeneration: s.generation },
         );
@@ -509,7 +666,15 @@ export class Realtime {
       return;
     }
     if (env.type === "relinquish_ack") {
-      const txn = this.store.get<Handoff>(`handoff:${uuid(env.transactionId)}`);
+      const id = uuid(env.transactionId);
+      const outcome = this.store.get<HandoffOutcome>(`handoff-outcome:${id}`);
+      if (outcome) {
+        if (outcome.txn.source !== a.deviceId)
+          fail("forbidden", "not the relinquishing device");
+        this.sendOutcome(a.deviceId, outcome);
+        return;
+      }
+      const txn = this.store.get<Handoff>(`handoff:${id}`);
       if (!txn || txn.source !== a.deviceId || txn.phase !== "relinquish")
         fail("forbidden", "not the relinquishing device");
       if (txn.deadline < Date.now()) {
@@ -520,7 +685,9 @@ export class Realtime {
         this.failHandoff(txn, "target_offline");
         return;
       }
-      this.commit(txn, snapshot(env.snapshot));
+      const final = snapshot(env.snapshot);
+      if (final.isPlaying) fail("bad_message", "source must be paused");
+      this.commit(txn, final);
       return;
     }
     fail("bad_message", "unexpected client message");

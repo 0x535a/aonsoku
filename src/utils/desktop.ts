@@ -1,14 +1,7 @@
 import { isElectron, osName } from "react-device-detect";
 
 export function isDesktop(): boolean {
-  return isElectron || hasTauriBridge();
-}
-
-export function hasTauriBridge(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
-  );
+  return isElectron;
 }
 
 export function hasElectronBridge(): boolean {
@@ -20,7 +13,7 @@ export function hasElectronBridge(): boolean {
 }
 
 export function hasDesktopBridge(): boolean {
-  return hasElectronBridge() || hasTauriBridge();
+  return hasElectronBridge();
 }
 
 /**

@@ -2,12 +2,16 @@ import { MiniSidebarItem } from "@/app/components/sidebar/mini-item";
 import { ResizeHandle } from "@/app/components/ui/resize-handle";
 import { useResizePanel } from "@/app/hooks/use-resize-panel";
 import { cn } from "@/lib/utils";
-import { useAppPages } from "@/store/app.store";
 import { DEFAULT_SIDEBAR_WIDTH, useSidebar } from "@/store/ui.store";
-import { libraryItems, mainMenuItems } from "./sidebar";
+import {
+  playlistsItem,
+  useLibraryCategories,
+  useMainMenuItems,
+} from "./sidebar-items";
 
 export function MiniSidebar() {
-  const { hideRadiosSection } = useAppPages();
+  const { visible } = useLibraryCategories();
+  const mainItems = useMainMenuItems();
   const { isCollapsed, setWidth, setIsCollapsed } = useSidebar();
 
   const { handleMouseDown, handleDoubleClick } = useResizePanel({
@@ -26,17 +30,14 @@ export function MiniSidebar() {
     <aside
       data-native-web-sidebar
       className={cn(
-        "hidden md:flex flex-col items-center justify-start gap-1 min-w-mini-sidebar max-w-mini-sidebar border-r fixed top-header left-0 bottom-0 pb-player bg-background z-30 py-2 pr-2",
+        "hidden md:flex flex-col items-center justify-start gap-1 min-w-mini-sidebar max-w-mini-sidebar border-r fixed top-header left-0 bottom-0 bg-background z-30 py-2 pr-2",
         isCollapsed ? "xl:flex" : "xl:hidden",
       )}
       style={{ paddingLeft: "calc(var(--safe-area-left) + 0.5rem)" }}
     >
-      {menuItems.map((item) => {
-        // Setting to show/hide Radios section
-        if (hideRadiosSection && item.id === "radios") return null;
-
-        return <MiniSidebarItem item={item} key={item.route} />;
-      })}
+      {[...mainItems, ...visible, playlistsItem].map((item) => (
+        <MiniSidebarItem item={item} key={item.route} />
+      ))}
 
       <ResizeHandle
         side="right"
@@ -46,5 +47,3 @@ export function MiniSidebar() {
     </aside>
   );
 }
-
-const menuItems = [...mainMenuItems, ...libraryItems];

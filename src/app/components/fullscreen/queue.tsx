@@ -18,7 +18,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { queueRowID } from "@/store/player/queue-rows";
 import RepeatOne from "@/app/components/icons/repeat-one";
 import { useQueueDndSensors } from "@/app/components/queue/dnd-sensors";
 import {
@@ -54,57 +53,16 @@ import {
 import { LoopState } from "@/types/playerContext";
 import type { ISong } from "@/types/responses/song";
 import { FULLSCREEN_QUEUE_BG_CLASS } from "./constants";
+import { PageContent } from "./page-transition";
+import { listenForTouchPull, usePlayerPull } from "./pull-to-dismiss";
 import { QueueCurrentSong, QueueModeButtons } from "./queue-current-song";
-
-function syncQueueCurrentSongPosition({
-  container,
-  el,
-  spacer,
-  behavior,
-}: {
-  container: HTMLDivElement;
-  el: HTMLDivElement;
-  spacer: HTMLDivElement;
-  behavior?: ScrollBehavior;
-}) {
-  if (container.clientHeight === 0) return;
-
-  const distance = Math.abs(
-    el.getBoundingClientRect().top - container.getBoundingClientRect().top,
-  );
-  const resolvedBehavior: ScrollBehavior =
-    behavior ??
-    (distance > container.clientHeight * 0.5 ? "instant" : "smooth");
-
-  const currentTop =
-    el.getBoundingClientRect().top -
-    container.getBoundingClientRect().top +
-    container.scrollTop;
-
-  spacer.style.height = "0px";
-
-  let contentBelowTop = 0;
-  let foundCurrent = false;
-  for (const child of container.children) {
-    if (child === el) foundCurrent = true;
-    if (foundCurrent) {
-      const styled = child as HTMLElement;
-      if (styled.offsetParent === null) continue;
-      const computed = getComputedStyle(styled);
-      if (computed.position === "fixed") continue;
-      contentBelowTop += styled.offsetHeight;
-    }
-  }
-
-  const scrollPad = Math.max(0, container.clientHeight - contentBelowTop);
-  spacer.style.height = `${scrollPad}px`;
-
-  if (resolvedBehavior === "instant") {
-    container.scrollTop = currentTop;
-  } else {
-    container.scrollTo({ top: currentTop, behavior: "smooth" });
-  }
-}
+import type { QueueAnchor } from "./queue-scroll";
+import {
+  animateQueueScroll,
+  fitQueueSpacers,
+  getQueueAnchors,
+  getSnapAnchor,
+} from "./queue-scroll";
 
 interface FullscreenSongQueueProps {
   hideModeButtons?: boolean;
@@ -147,16 +105,6 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
   const userQueueSongs = isRemoteQueue
     ? remoteProjection.userQueueSongs
     : localUserQueue.userQueueSongs;
-  const localInUserQueue = usePlayerStore(
-    (state) => state.songlist.isInUserQueue,
-  );
-  const hiddenUserCount = (
-    isRemoteQueue
-      ? remoteProjection.snapshot?.inUserQueue
-      : localInUserQueue
-  )
-    ? 1
-    : 0;
   const clearUserQueue = localUserQueue.clearUserQueue;
   const { t } = useTranslation();
   const playHistory = usePlayHistory();
@@ -175,7 +123,7 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
   const { clearHistory: clearPlayHistory } = usePlayHistoryActions();
 
   const { trigger: hapticTrigger } = useHaptic();
-  const snapHaptic = hapticTrigger ? () => hapticTrigger("heavy") : undefined;
+  const snapHaptic = hapticTrigger ? () => hapticTrigger("light") : undefined;
 
   const upcomingContext = useMemo(
     () => contextSongs.slice(contextIndex + 1),
@@ -197,7 +145,6 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
 
   return (
     <UnifiedQueueView
-      hiddenUserCount={hiddenUserCount}
       playHistory={filteredHistory}
       userQueueSongs={userQueueSongs}
       upcomingContext={upcomingContext}
@@ -225,7 +172,6 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
 });
 
 function UnifiedQueueView({
-  hiddenUserCount,
   playHistory,
   userQueueSongs,
   upcomingContext,
@@ -249,7 +195,6 @@ function UnifiedQueueView({
   isMobile,
   snapHaptic,
 }: {
-  hiddenUserCount: number;
   playHistory: ISong[];
   userQueueSongs: ISong[];
   upcomingContext: ISong[];
@@ -274,13 +219,8 @@ function UnifiedQueueView({
   snapHaptic?: () => void;
 }) {
   const { t } = useTranslation();
-  const {
-    playFromQueue,
-    playFromUserQueue,
-    playNextSong,
-    setNextOnQueue,
-    reorderQueue,
-  } = usePlayerActions();
+  const { playFromQueue, playFromUserQueue, setNextOnQueue, reorderQueue } =
+    usePlayerActions();
   const loopState = usePlayerLoop();
   const isShuffleActive = usePlayerShuffle();
   const remoteProjection = useRemotePlaybackProjection();
@@ -295,16 +235,10 @@ function UnifiedQueueView({
   const playHistorySong = useCallback(
     (song: ISong) => {
       setNextOnQueue([song]);
-      if (isRemoteQueue) playNextSong();
-      else playFromUserQueue(hiddenUserCount);
+      const index = usePlayerStore.getState().songlist.isInUserQueue ? 1 : 0;
+      playFromUserQueue(index);
     },
-    [
-      setNextOnQueue,
-      playFromUserQueue,
-      playNextSong,
-      hiddenUserCount,
-      isRemoteQueue,
-    ],
+    [setNextOnQueue, playFromUserQueue],
   );
 
   const queueItemProps = {
@@ -315,111 +249,189 @@ function UnifiedQueueView({
   };
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const historyPadRef = useRef<HTMLDivElement>(null);
   const currentSongRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
+  const stopScrollRef = useRef<(() => void) | null>(null);
+  // Where the queue last rested: a scroll returns there or moves on.
+  const restOffsetRef = useRef<number | null>(null);
   const [dragOverlayBg, setDragOverlayBg] = useState<string>("");
+  const playerPull = usePlayerPull();
+  const playerPullRef = useRef(playerPull);
+  playerPullRef.current = playerPull;
+
+  // Like iOS's compact queue, this one snaps to the current song and lets
+  // its row pull the player down while it shows that row. The wide player's
+  // queue, where the row takes no room, only opens there.
+  const snaps = !hideCurrentSong && !hideCurrentSongContent;
+  const hasHistory = playHistory.length > 0;
+  const hasHistoryRef = useRef(hasHistory);
+  hasHistoryRef.current = hasHistory;
 
   const sensors = useQueueDndSensors();
-  const queueScrollKey = `${currentSong?.id}:${currentSongIndex}:${contextSongs.length + userQueueSongs.length}:${effectiveLoopState}`;
+  // The history grows just after the song changes, once the song that
+  // ended had played long enough.
+  const queueScrollKey = `${currentSong?.id}:${currentSongIndex}:${contextSongs.length + userQueueSongs.length}:${effectiveLoopState}:${playHistory.length}`;
 
   const userSortableItems = useMemo(
     () =>
       userQueueSongs
-        .slice(hiddenUserCount)
-        .map((song, index) =>
-          queueRowID("user", index + hiddenUserCount, song.id),
-        ),
-    [userQueueSongs, hiddenUserCount],
+        .filter((song) => song.id !== currentSong?.id)
+        .map((song) => song.id),
+    [userQueueSongs, currentSong],
   );
 
   const upcomingSortableItems = useMemo(
-    () =>
-      upcomingContext.map((song, index) =>
-        queueRowID("context", contextIndex + 1 + index, song.id),
-      ),
-    [upcomingContext, contextIndex],
+    () => upcomingContext.map((song) => song.id),
+    [upcomingContext],
   );
 
+  /** Stops a scroll the queue is making itself. */
+  const stopScroll = useCallback(() => {
+    stopScrollRef.current?.();
+    stopScrollRef.current = null;
+  }, []);
+
+  /** Scrolls to one of the places the queue rests at. */
+  const scrollToAnchor = useCallback(
+    (anchor: QueueAnchor, animated: boolean) => {
+      const container = scrollContainerRef.current;
+      const row = currentSongRef.current;
+      if (!container || !row) return;
+      stopScroll();
+      const target = () =>
+        getQueueAnchors(container, row, hasHistoryRef.current)[anchor] ??
+        container.scrollTop;
+      restOffsetRef.current = target();
+      if (!animated) {
+        container.scrollTop = target();
+        return;
+      }
+      stopScrollRef.current = animateQueueScroll(container, target, () => {
+        stopScrollRef.current = null;
+      });
+    },
+    [stopScroll],
+  );
+
+  /**
+   * Gives the queue its room before and after, then puts the current song
+   * at the top: at once unless `animated`, and when it is a long way off.
+   */
+  const syncScroll = useCallback(
+    (animated: boolean) => {
+      const container = scrollContainerRef.current;
+      const row = currentSongRef.current;
+      const spacer = spacerRef.current;
+      if (!container || !row || !spacer || container.clientHeight === 0) {
+        return false;
+      }
+      fitQueueSpacers(container, row, spacer, historyPadRef.current);
+      const { current } = getQueueAnchors(
+        container,
+        row,
+        hasHistoryRef.current,
+      );
+      const far =
+        Math.abs(container.scrollTop - current) > container.clientHeight / 2;
+      scrollToAnchor("current", animated && !far);
+      return true;
+    },
+    [scrollToAnchor],
+  );
+
+  // The queue opens with the current song in place at once, so the cover
+  // that moves to its row in the mobile player lands where it stays.
+  const hasSyncedRef = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key says when the queue changed
   useLayoutEffect(() => {
     if (useVirtualization) return;
-    if (!queueScrollKey) return;
-    const el = currentSongRef.current;
-    const container = scrollContainerRef.current;
-    const spacer = spacerRef.current;
-    if (!el || !container || !spacer) return;
-    syncQueueCurrentSongPosition({ container, el, spacer });
-  }, [queueScrollKey, useVirtualization]);
+    if (syncScroll(hasSyncedRef.current)) hasSyncedRef.current = true;
+  }, [queueScrollKey, syncScroll, useVirtualization]);
 
   useEffect(() => {
     if (useVirtualization) return;
-    let rafId = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const el = currentSongRef.current;
-        const container = scrollContainerRef.current;
-        const spacer = spacerRef.current;
-        if (!el || !container || !spacer) return;
-        syncQueueCurrentSongPosition({
-          container,
-          el,
-          spacer,
-          behavior: "instant",
-        });
-      });
-    });
     const container = scrollContainerRef.current;
     if (!container) return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (syncScroll(false)) hasSyncedRef.current = true;
+      });
+    });
     observer.observe(container);
     return () => {
-      cancelAnimationFrame(rafId);
+      cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [useVirtualization]);
+  }, [syncScroll, useVirtualization]);
 
-  useScrollEndListener(() =>
-    useVirtualization ? null : scrollContainerRef.current, () => {
+  // A touch, the wheel or a click takes over from a scroll the queue makes.
+  useEffect(() => {
+    if (useVirtualization) return;
     const container = scrollContainerRef.current;
-    const el = currentSongRef.current;
-    const spacer = spacerRef.current;
-    if (!el || !container || !spacer) return;
-    if (container.scrollTop <= 1) return;
-    const containerRect = container.getBoundingClientRect();
-    const historySection = container.querySelector<HTMLElement>(
-      "[data-history-section]",
+    if (!container) return;
+    container.addEventListener("touchstart", stopScroll, { passive: true });
+    container.addEventListener("wheel", stopScroll, { passive: true });
+    container.addEventListener("mousedown", stopScroll);
+    return () => {
+      container.removeEventListener("touchstart", stopScroll);
+      container.removeEventListener("wheel", stopScroll);
+      container.removeEventListener("mousedown", stopScroll);
+      stopScroll();
+    };
+  }, [stopScroll, useVirtualization]);
+
+  // A scroll that ends near one of the places the queue rests at is drawn
+  // there (queue-scroll.ts).
+  useScrollEndListener(() =>
+    useVirtualization || !snaps ? null : scrollContainerRef.current, () => {
+    // The queue's own scroll ends where it should.
+    if (stopScrollRef.current) return;
+    const container = scrollContainerRef.current;
+    const row = currentSongRef.current;
+    if (!container || !row) return;
+    const anchors = getQueueAnchors(container, row, hasHistoryRef.current);
+    const offset = container.scrollTop;
+    const anchor = getSnapAnchor(
+      anchors,
+      offset,
+      restOffsetRef.current ?? anchors.current,
     );
-    let visibleHistoryCount = 0;
-    if (historySection) {
-      const sectionRect = historySection.getBoundingClientRect();
-      const visibleTop = Math.max(sectionRect.top, containerRect.top);
-      const visibleBottom = Math.min(sectionRect.bottom, containerRect.bottom);
-      const visibleHeight = Math.max(0, visibleBottom - visibleTop);
-      const headerHeight = 32;
-      const itemHeight = 64;
-      const itemsVisibleHeight = visibleHeight - headerHeight;
-      if (itemsVisibleHeight > 0) {
-        visibleHistoryCount = Math.ceil(itemsVisibleHeight / itemHeight);
-      }
+    if (!anchor) {
+      restOffsetRef.current = offset;
+      return;
     }
-    if (visibleHistoryCount >= 1 && visibleHistoryCount <= 3) {
-      syncQueueCurrentSongPosition({
-        container,
-        el,
-        spacer,
-        behavior: "smooth",
-      });
-      snapHaptic?.();
-    }
-  }, [useVirtualization, snapHaptic]);
+    scrollToAnchor(anchor, true);
+    snapHaptic?.();
+  }, [snaps, useVirtualization, snapHaptic]);
+
+  // On iOS a pull down that starts on the current song's row while the
+  // queue rests there closes the player; anywhere else it goes back
+  // through the history.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const row = currentSongRef.current;
+    if (useVirtualization || !snaps || !container || !row) return;
+    return listenForTouchPull(row, {
+      canStart: () =>
+        !stopScrollRef.current &&
+        !!playerPullRef.current?.canStart() &&
+        Math.abs(
+          container.scrollTop -
+            getQueueAnchors(container, row, hasHistoryRef.current).current,
+        ) <= 1,
+      move: (distance) => playerPullRef.current?.move(distance),
+      end: (close) => playerPullRef.current?.end(close),
+    });
+  }, [snaps, useVirtualization]);
 
   const contextPlayedCount = contextIndex + 1;
   const userQueueStart = contextPlayedCount;
 
   function handleUserDragStart(event: DragStartEvent) {
-    const song =
-      userQueueSongs[
-        userSortableItems.indexOf(String(event.active.id)) + hiddenUserCount
-      ];
+    const song = userQueueSongs.find((s) => s.id === event.active.id);
     setActiveItem(song ?? null);
     const el = scrollContainerRef.current;
     if (el) {
@@ -433,11 +445,9 @@ function UnifiedQueueView({
     setDragOverlayBg("");
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromLocal =
-      userSortableItems.indexOf(String(active.id)) + hiddenUserCount;
-    const toLocal =
-      userSortableItems.indexOf(String(over.id)) + hiddenUserCount;
-    if (fromLocal < hiddenUserCount || toLocal < hiddenUserCount) return;
+    const fromLocal = userQueueSongs.findIndex((s) => s.id === active.id);
+    const toLocal = userQueueSongs.findIndex((s) => s.id === over.id);
+    if (fromLocal === -1 || toLocal === -1) return;
     const fromGlobal = userQueueStart + fromLocal;
     const toGlobal = userQueueStart + toLocal;
     if (!isRemoteQueue) {
@@ -446,8 +456,7 @@ function UnifiedQueueView({
   }
 
   function handleUpcomingDragStart(event: DragStartEvent) {
-    const song =
-      upcomingContext[upcomingSortableItems.indexOf(String(event.active.id))];
+    const song = upcomingContext.find((s) => s.id === event.active.id);
     setActiveItem(song ?? null);
     const el = scrollContainerRef.current;
     if (el) {
@@ -461,8 +470,8 @@ function UnifiedQueueView({
     setDragOverlayBg("");
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromLocal = upcomingSortableItems.indexOf(String(active.id));
-    const toLocal = upcomingSortableItems.indexOf(String(over.id));
+    const fromLocal = upcomingContext.findIndex((s) => s.id === active.id);
+    const toLocal = upcomingContext.findIndex((s) => s.id === over.id);
     if (fromLocal === -1 || toLocal === -1) return;
     const fromGlobal = contextPlayedCount + userQueueSongs.length + fromLocal;
     const toGlobal = contextPlayedCount + userQueueSongs.length + toLocal;
@@ -494,12 +503,11 @@ function UnifiedQueueView({
   const isRepeatOne = effectiveLoopState === LoopState.One;
   const isRepeatAll = effectiveLoopState === LoopState.All;
   const hasNoUpcoming =
-    upcomingContext.length === 0 && userQueueSongs.length <= hiddenUserCount;
+    upcomingContext.length === 0 && userQueueSongs.length === 0;
 
   if (useVirtualization) {
     return (
       <VirtualizedQueueView
-        hiddenUserCount={hiddenUserCount}
         playHistory={playHistory}
         userQueueSongs={userQueueSongs}
         upcomingContext={upcomingContext}
@@ -553,8 +561,13 @@ function UnifiedQueueView({
         data-vaul-no-drag
         ref={scrollContainerRef}
       >
-        {playHistory.length > 0 && (
-          <div data-history-section>
+        {snaps && hasHistory && (
+          // Room for the current song to go below the bottom edge after a
+          // short history, as on iOS.
+          <div ref={historyPadRef} className="shrink-0" aria-hidden="true" />
+        )}
+        {hasHistory && (
+          <PageContent data-history-section>
             <div
               className={cn(
                 FULLSCREEN_QUEUE_BG_CLASS,
@@ -588,7 +601,7 @@ function UnifiedQueueView({
                 />
               );
             })}
-          </div>
+          </PageContent>
         )}
 
         {!hideCurrentSong && (
@@ -596,7 +609,7 @@ function UnifiedQueueView({
             ref={currentSongRef}
             className={cn(
               "shrink-0",
-              hideCurrentSongContent ? "h-0 overflow-hidden" : "pt-2 pb-1",
+              hideCurrentSongContent ? "h-0 overflow-hidden" : "py-2",
             )}
             aria-hidden={hideCurrentSongContent || undefined}
           >
@@ -607,15 +620,14 @@ function UnifiedQueueView({
         )}
 
         {!hideModeButtons && (
-          <div className="pt-1 pb-1">
+          <PageContent className="pt-1 pb-1">
             <QueueModeButtons />
-          </div>
+          </PageContent>
         )}
 
         {userQueueSongs.length > 0 && (
-          <div>
+          <PageContent>
             <UserQueueSection
-              hiddenUserCount={hiddenUserCount}
               userQueueSongs={userQueueSongs}
               userSortableItems={userSortableItems}
               currentSong={currentSong}
@@ -630,11 +642,11 @@ function UnifiedQueueView({
               sticky
               queueItemProps={queueItemProps}
             />
-          </div>
+          </PageContent>
         )}
 
         {hasNoUpcoming && !isRepeatAll ? (
-          <div>
+          <PageContent>
             <div className="flex items-center justify-center py-4">
               <span className="text-foreground/50 text-xs">
                 {t("fullscreen.emptyQueue")}
@@ -652,9 +664,9 @@ function UnifiedQueueView({
                 label={t("fullscreen.queueShuffling")}
               />
             )}
-          </div>
+          </PageContent>
         ) : (
-          <div>
+          <PageContent>
             <div
               className={cn(
                 FULLSCREEN_QUEUE_BG_CLASS,
@@ -684,9 +696,8 @@ function UnifiedQueueView({
                     const contextIdx = contextIndex + 1 + idx;
                     return (
                       <SortableQueueItem
-                        key={queueRowID("context", contextIdx, song.id)}
-                        id={queueRowID("context", contextIdx, song.id)}
-                        queueIndex={contextIdx}
+                        key={song.id}
+                        id={song.id}
                         song={song}
                         isActive={false}
                         onPlay={() => playFromQueue(contextSongs, contextIdx)}
@@ -728,7 +739,7 @@ function UnifiedQueueView({
                 label={t("fullscreen.queueShuffling")}
               />
             )}
-          </div>
+          </PageContent>
         )}
         <div ref={spacerRef} className="shrink-0" aria-hidden="true" />
       </div>
@@ -737,7 +748,6 @@ function UnifiedQueueView({
 }
 
 function VirtualizedQueueView({
-  hiddenUserCount,
   playHistory,
   userQueueSongs,
   upcomingContext,
@@ -776,7 +786,6 @@ function VirtualizedQueueView({
   queueItemProps,
   snapHaptic,
 }: {
-  hiddenUserCount: number;
   playHistory: ISong[];
   userQueueSongs: ISong[];
   upcomingContext: ISong[];
@@ -861,12 +870,16 @@ function VirtualizedQueueView({
       items.push({ type: "modeButtons" });
     }
 
-    const filteredUserQueueSongs = userQueueSongs.slice(hiddenUserCount);
+    const filteredUserQueueSongs = userQueueSongs.filter(
+      (song) => song.id !== currentSong?.id,
+    );
 
     if (filteredUserQueueSongs.length > 0) {
       items.push({ type: "queueHeader" });
-      for (const [offset, song] of filteredUserQueueSongs.entries()) {
-        const userQueueIndex = offset + hiddenUserCount;
+      for (const song of filteredUserQueueSongs) {
+        const userQueueIndex = userQueueSongs.findIndex(
+          (s) => s.id === song.id,
+        );
         items.push({
           type: "userQueueSong",
           song,
@@ -916,7 +929,6 @@ function VirtualizedQueueView({
 
     return items;
   }, [
-    hiddenUserCount,
     hideHistory,
     hideCurrentSong,
     hideModeButtons,
@@ -924,6 +936,7 @@ function VirtualizedQueueView({
     playHistory,
     userQueueSongs,
     upcomingContext,
+    currentSong,
     contextIndex,
     hasNoUpcoming,
     isRepeatOne,
@@ -935,14 +948,6 @@ function VirtualizedQueueView({
   const virtualizer = useVirtualizer({
     count: virtualItems.length,
     getScrollElement,
-    getItemKey: (index) => {
-      const item = virtualItems[index];
-      if (item?.type === "userQueueSong")
-        return queueRowID("user", item.userQueueIndex, item.song.id);
-      if (item?.type === "upcomingSong")
-        return queueRowID("context", item.contextIdx, item.song.id);
-      return item?.type === "history" ? item.key : `${item?.type}:${index}`;
-    },
     estimateSize: (index) => {
       const item = virtualItems[index];
       if (!item) return 64;
@@ -1101,7 +1106,7 @@ function VirtualizedQueueView({
                             className={cn(
                               hideCurrentSongContent
                                 ? "h-px overflow-hidden"
-                                : "px-0 pt-2 pb-0.5",
+                                : "px-0 pt-4 pb-1",
                             )}
                             aria-hidden={hideCurrentSongContent || undefined}
                           >
@@ -1135,14 +1140,9 @@ function VirtualizedQueueView({
 
                         {item.type === "userQueueSong" && (
                           <SortableQueueItem
-                            id={queueRowID(
-                              "user",
-                              item.userQueueIndex,
-                              item.song.id,
-                            )}
-                            queueIndex={item.userQueueIndex}
+                            id={item.song.id}
                             song={item.song}
-                            isActive={false}
+                            isActive={currentSong?.id === item.song.id}
                             onPlay={() =>
                               playFromUserQueue(item.userQueueIndex)
                             }
@@ -1184,12 +1184,7 @@ function VirtualizedQueueView({
 
                         {item.type === "upcomingSong" && (
                           <SortableQueueItem
-                            id={queueRowID(
-                              "context",
-                              item.contextIdx,
-                              item.song.id,
-                            )}
-                            queueIndex={item.contextIdx}
+                            id={item.song.id}
                             song={item.song}
                             isActive={false}
                             onPlay={() =>
@@ -1255,7 +1250,6 @@ function RepeatIndicator({
 }
 
 function UserQueueSection({
-  hiddenUserCount,
   userQueueSongs,
   userSortableItems,
   currentSong,
@@ -1270,7 +1264,6 @@ function UserQueueSection({
   sticky = false,
   queueItemProps,
 }: {
-  hiddenUserCount: number;
   userQueueSongs: ISong[];
   userSortableItems: string[];
   currentSong: ISong | null;
@@ -1290,7 +1283,9 @@ function UserQueueSection({
     isMobile: boolean;
   };
 }) {
-  const filteredUserQueueSongs = userQueueSongs.slice(hiddenUserCount);
+  const filteredUserQueueSongs = userQueueSongs.filter(
+    (song) => song.id !== currentSong?.id,
+  );
 
   if (filteredUserQueueSongs.length === 0) return null;
 
@@ -1324,15 +1319,17 @@ function UserQueueSection({
               {t("generic.clear")}
             </Button>
           </div>
-          {filteredUserQueueSongs.map((song, offset) => {
-            const userQueueIndex = offset + hiddenUserCount;
+          {filteredUserQueueSongs.map((song) => {
+            const userQueueIndex = userQueueSongs.findIndex(
+              (s) => s.id === song.id,
+            );
+            const isCurrent = currentSong?.id === song.id;
             return (
               <SortableQueueItem
-                key={queueRowID("user", userQueueIndex, song.id)}
-                id={queueRowID("user", userQueueIndex, song.id)}
-                queueIndex={userQueueIndex}
+                key={song.id}
+                id={song.id}
                 song={song}
-                isActive={false}
+                isActive={isCurrent}
                 onPlay={() => onPlaySong(userQueueIndex)}
                 tier="user"
                 {...queueItemProps}

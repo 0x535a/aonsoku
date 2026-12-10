@@ -1,20 +1,23 @@
 import { CheckIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
+import { FavoritesDrawerItem } from "@/app/components/favorites/library-filter";
 import {
   Drawer,
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
 } from "@/app/components/ui/drawer";
-import { AlbumListType } from "@/types/responses/album";
+import { useAppAlbumsViewType } from "@/store/app.store";
 import { setPreferenceValue } from "@/store/native-storage";
+import { AlbumListType } from "@/types/responses/album";
+import { PageViewType } from "@/types/serverConfig";
 import {
   AlbumsFilters,
   AlbumsSearchParams,
+  albumsFilterValues,
   PersistedAlbumListKeys,
   YearSortOptions,
-  albumsFilterValues,
 } from "@/utils/albumsFilter";
 import { SearchParamsHandler } from "@/utils/searchParamsHandler";
 
@@ -29,6 +32,12 @@ const hiddenFilters: string[] = [
   AlbumsFilters.ByGenre,
 ];
 
+// The layouts come first, as in the native page menu.
+const viewModes: { label: string; value: PageViewType }[] = [
+  { label: "generic.viewMode.modes.poster", value: "grid" },
+  { label: "generic.viewMode.modes.list", value: "table" },
+];
+
 const yearOptions = [
   { label: "album.list.filter.year.oldest", value: YearSortOptions.Oldest },
   { label: "album.list.filter.year.newest", value: YearSortOptions.Newest },
@@ -41,6 +50,7 @@ export function MobileAlbumFilterDrawer({
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { getSearchParam } = new SearchParamsHandler(searchParams);
+  const { albumsPageViewType, setAlbumsPageViewType } = useAppAlbumsViewType();
 
   const currentFilter = getSearchParam<AlbumListType>(
     AlbumsSearchParams.MainFilter,
@@ -97,6 +107,26 @@ export function MobileAlbumFilterDrawer({
           <DrawerTitle>{t("album.list.filter.label")}</DrawerTitle>
         </DrawerHeader>
         <div className="px-4 pb-6 space-y-4">
+          <div className="space-y-1">
+            {viewModes.map(({ label, value }) => (
+              <button
+                key={value}
+                type="button"
+                className="flex w-full items-center justify-between rounded-md px-3 py-2.5 text-sm active:bg-accent/50"
+                onClick={() => {
+                  setAlbumsPageViewType(value);
+                  onOpenChange(false);
+                }}
+              >
+                <span>{t(label)}</span>
+                {albumsPageViewType === value && (
+                  <CheckIcon className="size-4 text-primary" />
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="h-px bg-border" />
+          <FavoritesDrawerItem />
           <div className="space-y-1">
             {visibleFilters.map(({ key, label }) => (
               <button

@@ -16,8 +16,11 @@ internal val CoordinationJson = Json {
     encodeDefaults = true
 }
 
-/** Everything this app takes part in: history, observing, control, and handoff. */
-const val COORDINATION_CAPABILITIES = 1 or 2 or 4 or 8
+/**
+ * Everything this app takes part in: history, observing, control, handoff,
+ * and synced account preferences.
+ */
+const val COORDINATION_CAPABILITIES = 1 or 2 or 4 or 8 or 16
 
 const val COORDINATION_PROTOCOL_VERSION = 1
 
@@ -44,6 +47,8 @@ data class PlaybackSnapshot(
     val progressSeconds: Double = 0.0,
     val durationSeconds: Double = 0.0,
     val isPlaying: Boolean = false,
+    /** Meant to play but waiting for audio: the clock stands still meanwhile. */
+    val isWaiting: Boolean = false,
     val sampledAt: Double = 0.0,
     val contextQueue: List<String> = emptyList(),
     val contextIndex: Int? = null,
@@ -80,7 +85,7 @@ data class DeviceSnapshot(
     fun progressAt(nowElapsed: Long): Double {
         val duration = snapshot.durationSeconds.finiteOrZero()
         val progress = snapshot.progressSeconds.finiteOrZero()
-        if (!snapshot.isPlaying) return progress.coerceAtMost(duration)
+        if (!snapshot.isPlaying || snapshot.isWaiting) return progress.coerceAtMost(duration)
         val elapsed = (nowElapsed - receivedAtElapsed).coerceAtLeast(0) / 1000.0
         return (progress + ageSeconds.finiteOrZero() + elapsed).coerceAtMost(duration)
     }

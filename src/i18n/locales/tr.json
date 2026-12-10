@@ -42,12 +42,7 @@
         "recentlyAdded": "Son eklenenler",
         "recentlyPlayed": "Son çalınanlar",
         "releaseYear": "Yayın Yılı",
-        "search": "Ara",
-        "label": "Filtre",
-        "year": {
-          "oldest": "Önce en eski",
-          "newest": "Önce en yeni"
-        }
+        "search": "Ara"
       },
       "genre": {
         "label": "Bir tür seçin…",
@@ -64,7 +59,6 @@
     },
     "more": {
       "discography": "Sanatçı Diskografisi",
-      "genreTitle": "{{genre}} türünden daha fazlası",
       "listTitle": "Bu sanatçıdan daha fazlası"
     },
     "table": {
@@ -84,6 +78,7 @@
     },
     "recentAlbums": "Son albümler",
     "relatedArtists": "İlgili sanatçılar",
+    "latestRelease": "En Yeni Çıkış",
     "topSongs": "Popüler"
   },
   "command": {
@@ -117,6 +112,9 @@
     "notFound": "Bulunamadı"
   },
   "favorites": {
+    "playlistTitle": "Favori Şarkılar",
+    "noAlbums": "Henüz favori albüm yok",
+    "noArtists": "Henüz favori sanatçı yok",
     "buttons": {
       "play": "{{name}} Çal",
       "shuffle": "{{name}} Karışık çal"
@@ -141,9 +139,7 @@
     "switchButton": "Büyük Oynatıcıya geç",
     "selectLyrics": "Şarkı sözü ayarları",
     "dynamicArtwork": "Dinamik albüm kapağı",
-    "dynamicArtworkInfo": "Tam ekran oynatıcıda sürükleyici kapak videolarını kullanın. Kilit ekranı çizimlerinden bağımsız.",
-    "queueShuffling": "Karışık oynatma",
-    "close": "Kapat"
+    "dynamicArtworkInfo": "Tam ekran oynatıcıda sürükleyici kapak videolarını kullanın. Kilit ekranı çizimlerinden bağımsız."
   },
   "generic": {
     "beta": "Beta",
@@ -159,17 +155,13 @@
         "list": "Liste",
         "poster": "Poster"
       }
-    },
-    "cancel": "İptal",
-    "moveUp": "Yukarı taşı",
-    "moveDown": "Aşağı taşı"
+    }
   },
   "home": {
     "explore": "Keşfet",
     "mostPlayed": "En çok çalınanlar",
     "recentlyAdded": "Son eklenenler",
-    "recentlyPlayed": "Son çalınanlar",
-    "pinned": "Sabitlendi"
+    "recentlyPlayed": "Son çalınanlar"
   },
   "lanControl": {
     "remote": {
@@ -270,8 +262,7 @@
     "about": "Hakkında",
     "language": "Dil",
     "server": "Sunucu",
-    "serverLogout": "Çıkış Yap",
-    "account": "Hesap"
+    "serverLogout": "Çıkış Yap"
   },
   "mobile": {
     "access_recommendation": "Lütfen bir bilgisayar veya tabletten erişin.",
@@ -285,13 +276,13 @@
       "orphan": "Sunucudan kaldırıldı (çevrimdışı oynatılabilir)",
       "smart": "Akıllı indirme kuralıyla kaydedildi"
     },
-    "disconnected": "Sunucuya ulaşılamıyor",
+    "disconnected": "Server unreachable",
     "metered": "Sınırlı",
     "meteredTooltip": "Yavaş veya sınırlı bir bağlantıdasınız. Arka plan senkronizasyonu ve akıllı indirmeler duraklatıldı — geçersiz kılmak için bir indirme düğmesine dokunun.",
     "mode": "Çevrimdışı",
     "reconnectFailed": "Yeniden bağlanılamadı. Çevrimdışı modda devam ediliyor.",
     "reconnected": "Sunucuya yeniden bağlanıldı",
-    "reconnecting": "Yeniden bağlanılıyor…",
+    "reconnecting": "Reconnecting…",
     "searchUnavailable": "Arama, çevrimdışı kitaplık senkronizasyonu gerektirir.",
     "songUnavailable": "Bu şarkı çevrimdışı olarak kullanılamıyor"
   },
@@ -320,9 +311,7 @@
     },
     "removeDownload": "İndirmeyi kaldır",
     "removeFromQueue": "Kuyruktan kaldır",
-    "unlike": "Beğenmekten vazgeç",
-    "pin": "Ana Sayfaya Sabitle",
-    "unpin": "Ana Sayfadaki sabitlemeyi kaldır"
+    "unlike": "Beğenmekten vazgeç"
   },
   "player": {
     "noRadioPlaying": "Çalan radyo yok",
@@ -354,19 +343,8 @@
       "unstar": "Mevcut şarkının yıldızını kaldır",
       "volume": {
         "mute": "Sessiz",
-        "unmute": "Sesi aç",
-        "label": "Ses düzeyi"
+        "unmute": "Sesi aç"
       }
-    },
-    "sleepTimer": {
-      "tooltip": "Uyku zamanlayıcısı",
-      "title": "Uyku zamanlayıcısı",
-      "endOfTrack": "Geçerli parçanın sonu",
-      "minutes": "{{count}} dk.",
-      "remaining": "{{time}} kaldı",
-      "cancel": "Zamanlayıcıyı iptal et",
-      "minutes_one": "{{count}} dk.",
-      "minutes_other": "{{count}} dk."
     }
   },
   "playlist": {
@@ -506,146 +484,13 @@
     "status": "Durum"
   },
   "settings": {
-    "crossDevice": {
-      "playback": {
-        "otherDevices": "Diğer cihazlarda çalınıyor",
-        "showDevices": "Cihazları göster",
-        "fetchingSong": "Şarkı yükleniyor...",
-        "unknownTrack": "Bilinmeyen parça",
-        "online": "Çevrimiçi",
-        "offline": "Çevrimdışı",
-        "continue": "Devam Et",
-        "exitControl": "Uzaktan denetimden çık",
-        "remoteControl": "Uzaktan denetim",
-        "relay": "Oynatmayı aktar",
-        "peerDevice": "uzak cihaz",
-        "controllingDevice": "{{name}} kontrol ediliyor",
-        "continueConfirmTitle": "Oynatmaya burada devam edilsin mi?",
-        "continueConfirmDesc": "Bu, bu cihazdaki etkin yerel oynatmanın yerini alacak.",
-        "currentLocal": "Bu cihazda çalıyor",
-        "thisDevice": "Bu Cihaz",
-        "liveDevices": "Çevrimiçi cihazlar",
-        "offlineSnapshots": "Çevrimdışı bir cihazdan oynatmayı sürdürme",
-        "willContinue": "{{name}} adresinden devam et"
-      },
-      "connect": "Bağlan",
-      "never": "Hiçbir zaman",
-      "device": {
-        "save": "Kaydet",
-        "cancel": "İptal",
-        "current": "Geçerli cihaz",
-        "lastOnline": "Son çevrimiçi {{time}}",
-        "rename": "Yeniden isimlendirmek",
-        "revoke": "Geri çekmek",
-        "renamed": "Cihaz yeniden adlandırıldı",
-        "revoked": "Cihaz iptal edildi"
-      },
-      "delete": "Sil",
-      "deleteConfirm": {
-        "description": "Bu işlem geri alınamaz.",
-        "title": "Tüm koordinasyon verileri silinsin mi?"
-      },
-      "title": "Cihazlar Arası",
-      "description": "Geçmişi senkronize edin ve cihazlarınız arasında oynatmaya devam edin.",
-      "setup": {
-        "title": "Bu cihazı sunucuya bağlayın",
-        "description": "Senkronize etmek istediğiniz her cihazda aynı koordinasyon sunucusunu kullanın.",
-        "requirement": "Mevcut müzik sunucusu kimlik bilgileriniz yalnızca bu cihazı yetkilendirmek için kullanılır."
-      },
-      "serverUrl": {
-        "label": "Koordinasyon sunucusu URL'si",
-        "info": "Koordinasyon sunucunuzun URL'si."
-      },
-      "identityUrl": {
-        "label": "Kimlik URL'si",
-        "info": "Navidrome/Subsonic sunucu URL'niz."
-      },
-      "deviceName": {
-        "label": "Cihaz adı",
-        "info": "Bu cihaz için tanınabilir bir ad.",
-        "placeholder": "Cihazım"
-      },
-      "retry": "Yeniden dene",
-      "status": "Bağlantı durumu",
-      "statusInfo": "Bu cihaz bağlıyken oynatma aktarımı için kullanılabilir durumda kalır.",
-      "currentDevice": "Geçerli cihaz",
-      "disconnectShort": "Bağlantıyı kes",
-      "connectionState": {
-        "label": "Bağlantı durumu",
-        "disconnected": "Bağlantı kesildi",
-        "connecting": "Bağlanıyor",
-        "authenticating": "Kimlik doğrulama",
-        "connected": "Bağlı",
-        "error": "Hata",
-        "reconnecting": "Yeniden bağlanılıyor…"
-      },
-      "lastSync": {
-        "label": "Son senkronizasyon"
-      },
-      "error": {
-        "label": "Hata",
-        "missingFields": "Tüm alanları doldurun",
-        "connectFailed": "Bağlantı başarısız oldu",
-        "disconnectedDescription": "Koordinasyon sunucusu yeniden bağlanana kadar uzak cihazlar kullanılamaz.",
-        "unconfiguredTitle": "Cihazlar Arası Oynatma",
-        "unconfiguredDescription": "Koordinasyon sunucusuna bağlanın"
-      },
-      "disconnect": "Bu cihazın bağlantısını kesin",
-      "connected": "Bağlı",
-      "disconnected": "Bağlantı kesildi",
-      "devices": "Kayıtlı cihazlar",
-      "deviceCount": "{{count}} cihaz",
-      "devicesDescription": "Cihazları tanınmaları kolay olacak şekilde yeniden adlandırın veya eski oturumları iptal edin.",
-      "deleteData": {
-        "label": "Tüm koordinasyon verilerini sil",
-        "info": "Hesabınızı ve senkronize edilen tüm verileri koordinasyon sunucusundan kaldırın."
-      },
-      "disconnectConfirm": {
-        "title": "Bu cihazın bağlantısı kesilsin mi?",
-        "description": "Bu işlem, bu cihazda cihazlar arası senkronizasyonu durduracaktır."
-      },
-      "revokeConfirm": {
-        "title": "Cihaz iptal edilsin mi?",
-        "description": "{{name}} erişimini iptal etmek istediğinizden emin misiniz?"
-      },
-      "deleted": "Koordinasyon verileri silindi",
-      "toast": {
-        "relaySuccess": "Aktarım başarılı!",
-        "relayFailed": "Aktarım başarısız oldu: {{code}}",
-        "exitRemoteControl": "Uzaktan oynatma kontrolü durduruldu",
-        "remoteControlSuccess": "Uzaktan kontrol: {{name}}",
-        "preparingRelay": "Devir teslim hazırlanıyor...",
-        "sessionSuperseded": "Bu oturum {{deviceName}} tarafından devralındı, oynatma duraklatıldı."
-      },
-      "handoffError": {
-        "targetOffline": "Cihaz çevrimdışı oldu.",
-        "snapshotExpired": "Bu oynatma anlık görüntüsü devam edemeyecek kadar eski.",
-        "handoffConflict": "Bu oturumda başka bir aktarım zaten gerçekleşti.",
-        "sourceChanged": "Kaynak aktarılamadan değiştirildi.",
-        "sourcePauseTimeout": "Kaynak cihaz, oynatmanın son tarihten önce duraklatıldığını onaylamadı.",
-        "unsupportedMedia": "Bu medya türüne başka bir cihazda devam edilemez.",
-        "deviceRevoked": "Bu cihazın artık cihazlar arası senkronizasyonu kullanmasına izin verilmiyor.",
-        "protocolIncompatible": "SZ Music'yu bir veya daha fazla cihazda güncelleyin.",
-        "forbidden": "Bu cihaz şu anda kontrol edilemiyor veya aktarılamıyor.",
-        "fallback": "Aktarım başarısız oldu: {{reason}}"
-      },
-      "handoff": {
-        "prepare": "Ses parçası hazırlanıyor...",
-        "relinquish": "Kaynak cihaz duraklatılıyor...",
-        "commit": "Burada oynatmaya devam ediliyor...",
-        "committed": "Aktarım başarılı!",
-        "processing": "Oynatma senkronize ediliyor..."
-      },
-      "deviceCount_one": "{{count}} cihaz",
-      "deviceCount_other": "{{count}} cihaz"
-    },
     "accounts": {
       "discord": {
         "description": "Şu an dinlediğiniz şarkıyı Discord'daki arkadaşlarınızla paylaşın.",
         "enabled": {
           "label": "Entegrasyonu Etkinleştir"
         },
-        "group": "Discord Zengin Durumu"
+        "group": "Discord Rich Presence"
       }
     },
     "appearance": {
@@ -659,25 +504,15 @@
           "info": "Etkinleştirilirse, büyük oynatıcıya erişildiğinde uygulama otomatik olarak tam ekran moduna geçer.",
           "label": "Otomatik tam ekranı etkinleştir"
         },
-        "group": "Genel",
-        "usePointerCursors": {
-          "label": "İşaretçi imleçlerini kullanma",
-          "info": "Etkinleştirildiğinde etkileşimli öğeler için işaretçi imleçlerini gösterir; devre dışı bırakıldığında, yerel uygulama deneyimlerine uyacak şekilde işaretçi imleçlerini azaltır."
-        }
+        "group": "Genel"
       },
       "queue": {
         "colors": {
-          "info": "Etkinleştirildiğinde, geçerli albüm kapağının baskın rengi arka plan rengi olarak kullanılır.",
-          "label": "Dinamik arka plan rengini etkinleştir",
-          "intensity": "Arka plan rengi yoğunluğu"
+          "info": "Si activé, l'application utilisera la couleur dominante de la pochette de l'album actuel comme couleur de fond.",
+          "label": "Activer la couleur de fond dynamique"
         },
-        "description": "Kuyruk ve şarkı sözleri sayfasını özelleştir.",
-        "group": "Kuyruk ve şarkı sözleri"
-      },
-      "colors": {
-        "queue": {
-          "intensity": "Arka plan rengi yoğunluğu"
-        }
+        "description": "Personnaliser la page de la file d'attente et des paroles.",
+        "group": "File d'attente et paroles"
       }
     },
     "audio": {
@@ -750,19 +585,19 @@
         "preAmp": "Ön Amplifikatör (dB)"
       },
       "hapticFeedback": {
-        "description": "Uygulamayla etkileşimde bulunurken titreşim geri bildirimini kontrol edin.",
+        "description": "Control vibration feedback when interacting with the app.",
         "enabled": {
-          "info": "Etkinleştirildiğinde, mobil cihazda kuyruk öğeleri sürüklenirken cihaz titreyecektir.",
-          "label": "Dokunsal geri bildirimi etkinleştir"
+          "info": "When enabled, the device will vibrate when dragging queue items on mobile.",
+          "label": "Enable haptic feedback"
         },
-        "group": "Dokunsal Geribildirim"
+        "group": "Haptic Feedback"
       },
       "pip": {
-        "group": "Resim İçinde Resim",
-        "description": "Uygulamanın tarayıcıdan gelen resim içinde resim isteklerine nasıl yanıt vereceğini kontrol edin.",
+        "group": "Picture-in-Picture",
+        "description": "Control how the app responds to picture-in-picture requests from the browser.",
         "acceptBrowserRequest": {
-          "label": "Tarayıcı PiP isteklerini kabul edin",
-          "info": "Etkinleştirildiğinde uygulama, tarayıcıdan gelen resim içinde resim isteklerine yanıt verecektir. Devre dışı bırakıldığında mini oynatıcı yalnızca PiP düğmesi aracılığıyla manuel olarak açılabilir."
+          "label": "Accept browser PiP requests",
+          "info": "When enabled, the app will respond to picture-in-picture requests from the browser. When disabled, the mini-player can only be opened manually via the PiP button."
         }
       },
       "lockScreenArtwork": {
@@ -813,13 +648,8 @@
         "motionSpeed": "Hareket hızı",
         "motionSpeedInfo": "24 FPS döngü: 0,5× / 0,75× / 1× / 1,5× / 2× sırasıyla 12 / 8 / 6 / 4 / 3 saniyedir.",
         "motionDefault": "varsayılan",
-        "macGroup": "Sürükleyici kapak",
         "disableProtection": "Kaynak korumasını devre dışı bırak",
         "disableProtectionInfo": "Isıya, Düşük Güç Moduna veya bellek basıncına rağmen otomatik model düşürmeye gerek kalmadan üretime ve oynatmaya izin verin. Bu, ısı ve pil kullanımını artırabilir ve iOS'un uygulamayı sonlandırmasına neden olabilir. Sistem sınırları, arka plan yaşam döngüsü ve Hareketi Azaltma hâlâ geçerlidir.",
-        "macImmersiveInfo": "Müzik çalar tarafından yeniden kullanılmak üzere kusursuz şekilde uzatılmış kenarlara sahip kapak resmi videoları hazırlayın.",
-        "macWifiOnly": "Modelleri yalnızca tarifeli olmayan ağlarda indir",
-        "macWifiInfo": "Wi-Fi ve Ethernet bağlantılarını yalnızca tarifeli veya kısıtlı olmadıklarında kullan. Tarifeli ağlara izin vermek için bu seçeneği kapat.",
-        "macDescription": "MacOS'ta yerel olarak sürükleyici kapak videoları oluşturun. Talep üzerine indirilen modeller; hazırlanan videolar oynatıcı tarafından yeniden kullanılabilir.",
         "depthPreview": "Normalleştirilmiş derinlik haritası",
         "diagnostics": "macOS sanat eseri teşhisi"
       }
@@ -883,7 +713,7 @@
         "checking": "Güncellemeler kontrol ediliyor...",
         "checkingManually": "Güncellemeler kontrol ediliyor...",
         "currentVersion": {
-          "info": "Şu anda çalıştırdığınız SZ Music sürümü.",
+          "info": "Şu anda çalıştırdığınız Aonsoku sürümü.",
           "label": "Mevcut Sürüm"
         },
         "description": "Uygulama güncellemelerini kontrol edin ve yükleyin.",
@@ -917,12 +747,11 @@
       "language": "Dil ve Bölge",
       "privacy": "Gizlilik ve Güvenlik",
       "server": "Sunucu",
-      "storage": "Çevrimdışı Deneyim",
-      "cross-device": "Cihazlar Arası"
+      "storage": "Çevrimdışı Deneyim"
     },
     "privacy": {
       "services": {
-        "description": "SZ Music'nun erişebileceği harici hizmetleri yönetin.",
+        "description": "Aonsoku'nun erişebileceği harici hizmetleri yönetin.",
         "group": "Harici Hizmetler",
         "lrclib": {
           "info": "LRCLIB şarkı sözlerini bulmak için kullanılır.",
@@ -951,8 +780,9 @@
       },
       "group": "Sunucu",
       "locked": "Sunucu URL ayarları bu dağıtım tarafından kilitlenmiştir.",
+      "keepLocalData": "Aynı sunucunun adresi değiştirildiğinde yerel arşivi ve indirilenleri koru",
       "primaryUrl": {
-        "info": "SZ Music'nun uygulama başladığında ilk denediği sunucu URL'si.",
+        "info": "Aonsoku'nun uygulama başladığında ilk denediği sunucu URL'si.",
         "label": "Birincil URL",
         "placeholder": "https://your-server.example.com"
       },
@@ -991,9 +821,7 @@
           "explicit": "Açık",
           "lru": "LRU",
           "playlist": "Çalma Listesi",
-          "smart": "Akıllı",
-          "immersive-static": "Sürükleyici sabit kapak",
-          "immersive-dynamic": "Sürükleyici hareketli kapak"
+          "smart": "Akıllı"
         },
         "group": "Önbellek Yöneticisi",
         "list": {
@@ -1010,16 +838,8 @@
           "type_album": "Albüm",
           "type_audio": "Ses",
           "type_cover": "Kapak",
-          "type_playlist": "Çalma Listesi",
-          "type_immersive-static": "Sürükleyici sabit kapak",
-          "type_immersive-dynamic": "Sürükleyici hareketli kapak"
-        },
-        "videoInfo": "Sürükleyici videolar model dosyalarından ayrıdır. Kullanılan videolar korunmaktadır; oluşturulan videolar yeniden oluşturulabilir.",
-        "refresh": "Yenile",
-        "clearVideos": "Sürükleyici kapak videolarını sil",
-        "videoCleared": "{{deleted}} video silindi; {{retained}} kullanımdaki dosya tutuldu.",
-        "inUse": "Kullanımda",
-        "motionParameters": "Genlik {{amplitude}}× · Hız {{speed}}×"
+          "type_playlist": "Çalma Listesi"
+        }
       },
       "coverArt": {
         "clear": "Kapak resmi önbelleğini temizle",
@@ -1077,6 +897,8 @@
         "enabled": "Akıllı indirmeleri etkinleştir",
         "group": "Akıllı İndirmeler",
         "rule": {
+          "favoriteAlbums": "Favori albümlerdeki şarkılar",
+          "favoriteArtists": "Favori sanatçıların şarkıları",
           "favoritePlaylists": "Favori çalma listeleri",
           "favoriteSongs": "Favori şarkılar"
         }
@@ -1140,8 +962,7 @@
             "description": "Albüm · Sanatçı · Çalma listesi görselleri"
           }
         },
-        "downloading": "{{count}} şarkı indiriliyor",
-        "libraryCachingInfoIos": "Kitaplığı önbelleğe alma gereklidir ve çevrimdışı oynatmayı desteklemek için iOS'ta her zaman etkinleştirilir."
+        "downloading": "{{count}} şarkı indiriliyor"
       }
     }
   },
@@ -1176,6 +997,8 @@
     "favorites": "Favoriler",
     "home": "Ana Sayfa",
     "library": "Kitaplık",
+    "edit": "Düzenle",
+    "done": "Bitti",
     "miniSearch": "Ara",
     "playlists": "Çalma Listeleri",
     "radios": "Radyo İstasyonları",
@@ -1219,7 +1042,7 @@
       "bitrate": "Bit hızı",
       "bpm": "BPM",
       "channelCount": "Kanal sayısı",
-      "codec": "Kodlayıcı",
+      "codec": "Codec",
       "comment": "Yorum",
       "contributors": "Katkıda bulunanlar",
       "discNumber": "Disk numarası",
@@ -1276,10 +1099,10 @@
     "light": "Açık",
     "marmalade-beaver": "Marmalade Beaver",
     "material-theme": "Material Theme",
-    "modeDark": "Koyu",
-    "modeLabel": "Mod",
-    "modeLight": "Açık",
-    "modeSystem": "Sistem",
+    "modeDark": "Dark",
+    "modeLabel": "Mode",
+    "modeLight": "Light",
+    "modeSystem": "System",
     "monokai-pro": "Monokai Pro",
     "night-owl-light": "Night Owl Light",
     "noctis-lilac": "Noctis Lilac",
@@ -1291,9 +1114,7 @@
     "vim-dark-soft": "Vim Dark Soft",
     "vue-dark": "Vue Dark",
     "cool": "Cool",
-    "huacat-pink": "Huacat Pink",
-    "materialYou": "Material You tema rengi",
-    "materialYouInfo": "Sistem duvar kâğıdına göre dinamik renkler kullan (Android 12+)."
+    "huacat-pink": "Huacat Pink"
   },
   "time": {
     "days_one": "{{days}} gün",
@@ -1343,20 +1164,7 @@
       "selected": "Seçildi",
       "currentSelection": "Geçerli seçim: {{artist}} - {{title}}",
       "lyricsId": "ID: {{id}}",
-      "noPreview": "Önizleme yok.",
-      "offsetReset": "Sıfırla",
-      "saveError": "Seçilen şarkı sözleri kaydedilemedi.",
-      "disableLyrics": "Şarkı sözlerini kapat",
-      "lyricsDisabled": "Şarkı sözleri kapalı",
-      "offsetLabel": "Şarkı sözleri zamanlama farkı",
-      "offsetHint": "Pozitif ofset değerleri şarkı sözlerini geciktirir.",
-      "hasRomaji": "Romaji"
+      "noPreview": "Önizleme yok."
     }
-  },
-  "navigation": {
-    "back": "Geri"
-  },
-  "common": {
-    "noResults": "Sonuç bulunamadı."
   }
 }

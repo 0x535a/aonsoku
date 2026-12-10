@@ -11,6 +11,8 @@
     "search": "検索…",
     "miniSearch": "検索",
     "library": "ライブラリ",
+    "edit": "編集",
+    "done": "完了",
     "artists": "アーティスト",
     "songs": "曲",
     "albums": "アルバム",
@@ -25,8 +27,7 @@
     "language": "言語",
     "server": "サーバー",
     "about": "情報",
-    "serverLogout": "ログアウト",
-    "account": "アカウント"
+    "serverLogout": "ログアウト"
   },
   "generic": {
     "seeMore": "もっと見る",
@@ -42,10 +43,7 @@
         "poster": "ポスター"
       }
     },
-    "beta": "ベータ",
-    "cancel": "キャンセル",
-    "moveUp": "上へ移動",
-    "moveDown": "下へ移動"
+    "beta": "ベータ"
   },
   "theme": {
     "label": "テーマ",
@@ -80,6 +78,9 @@
     "huacat-pink": "Huacat Pink"
   },
   "favorites": {
+    "playlistTitle": "お気に入りの曲",
+    "noAlbums": "お気に入りのアルバムはまだありません",
+    "noArtists": "お気に入りのアーティストはまだいません",
     "headline": "お気に入り",
     "songCount_one": "{{count}} 曲",
     "songCount_other": "{{count}} 曲",
@@ -180,8 +181,7 @@
     },
     "more": {
       "listTitle": "このアーティストのその他の作品",
-      "discography": "アーティストのディスコグラフィー",
-      "genreTitle": "{{genre}} のその他の作品"
+      "discography": "アーティストのディスコグラフィー"
     },
     "list": {
       "header": {
@@ -239,6 +239,7 @@
       "albumsCount_one": "{{count}} 枚のアルバム",
       "albumsCount_other": "{{count}} 枚のアルバム"
     },
+    "latestRelease": "最新リリース",
     "topSongs": "人気の曲",
     "recentAlbums": "最近のアルバム",
     "relatedArtists": "関連アーティスト"
@@ -318,8 +319,7 @@
     "switchButton": "ビッグプレーヤーに切り替える",
     "emptyQueue": "キューに曲がありません",
     "dynamicArtwork": "動くアルバムアートワーク",
-    "dynamicArtworkInfo": "全画面プレーヤーでイマーシブカバー動画を使用します。ロック画面のアートワークとは個別に設定できます。",
-    "close": "閉じる"
+    "dynamicArtworkInfo": "全画面プレーヤーでイマーシブカバー動画を使用します。ロック画面のアートワークとは個別に設定できます。"
   },
   "lyrics": {
     "customSelect": {
@@ -338,11 +338,7 @@
       "lyricsId": "ID: {{id}}",
       "noPreview": "プレビューは利用できません。",
       "disableLyrics": "歌詞をオフにする",
-      "lyricsDisabled": "歌詞オフ",
-      "offsetReset": "リセット",
-      "offsetLabel": "歌詞のタイミングオフセット",
-      "offsetHint": "正の値で歌詞の表示を遅らせます",
-      "hasRomaji": "ローマ字"
+      "lyricsDisabled": "歌詞オフ"
     }
   },
   "logout": {
@@ -420,8 +416,7 @@
       },
       "volume": {
         "mute": "ミュート",
-        "unmute": "ミュート解除",
-        "label": "音量"
+        "unmute": "ミュート解除"
       }
     },
     "sleepTimer": {
@@ -430,9 +425,7 @@
       "endOfTrack": "現在の曲の終わり",
       "minutes": "{{count}} 分",
       "remaining": "残り {{time}}",
-      "cancel": "タイマーをキャンセル",
-      "minutes_one": "{{count}} 分",
-      "minutes_other": "{{count}} 分"
+      "cancel": "タイマーをキャンセル"
     }
   },
   "error": {
@@ -613,139 +606,6 @@
     "access_recommendation": "パソコンまたはタブレットからアクセスしてください。"
   },
   "settings": {
-    "crossDevice": {
-      "playback": {
-        "otherDevices": "ほかのデバイスで再生中",
-        "showDevices": "デバイスを表示",
-        "fetchingSong": "曲を読み込み中...",
-        "unknownTrack": "不明な曲",
-        "online": "オンライン",
-        "offline": "オフライン",
-        "continue": "続行",
-        "exitControl": "リモート操作を終了",
-        "remoteControl": "リモート操作",
-        "relay": "ここで再生を続ける",
-        "peerDevice": "リモートデバイス",
-        "controllingDevice": "{{name}} を操作中",
-        "continueConfirmTitle": "ここで再生を続けますか?",
-        "continueConfirmDesc": "このデバイスで現在再生している内容が置き換わります。",
-        "currentLocal": "このデバイスで再生中",
-        "thisDevice": "このデバイス",
-        "liveDevices": "オンラインのデバイス",
-        "offlineSnapshots": "オフラインデバイスから再生を再開する",
-        "willContinue": "{{name}} から再生を引き継ぐ"
-      },
-      "connect": "接続",
-      "never": "なし",
-      "device": {
-        "save": "保存",
-        "cancel": "キャンセル",
-        "current": "現在のデバイス",
-        "lastOnline": "最終オンライン: {{time}}",
-        "rename": "名前の変更",
-        "revoke": "アクセスを取り消す",
-        "renamed": "デバイスの名前が変更されました",
-        "revoked": "デバイスのアクセスを取り消しました"
-      },
-      "delete": "削除",
-      "deleteConfirm": {
-        "description": "この操作は元に戻せません。",
-        "title": "連携データをすべて削除しますか？"
-      },
-      "title": "デバイス間連携",
-      "description": "履歴を同期し、別のデバイスで再生を続けられます。",
-      "setup": {
-        "title": "このデバイスを接続",
-        "description": "同期するすべてのデバイスで同じ連携サーバーを使用してください。",
-        "requirement": "現在の音楽サーバーの認証情報は、このデバイスの利用を認証するためにのみ使用します。"
-      },
-      "serverUrl": {
-        "label": "連携サーバーの URL",
-        "info": "連携サーバーの URL です。"
-      },
-      "identityUrl": {
-        "label": "識別用 URL",
-        "info": "Navidrome/Subsonic サーバーの URL。"
-      },
-      "deviceName": {
-        "label": "デバイス名",
-        "info": "このデバイスを識別しやすい名前です。",
-        "placeholder": "自分のデバイス"
-      },
-      "retry": "再試行",
-      "status": "接続状態",
-      "statusInfo": "接続中は、ほかのデバイスから再生を引き継げます。",
-      "currentDevice": "現在のデバイス",
-      "disconnectShort": "切断",
-      "connectionState": {
-        "label": "状態",
-        "disconnected": "未接続",
-        "connecting": "接続中",
-        "authenticating": "認証中",
-        "connected": "接続済み",
-        "error": "エラー",
-        "reconnecting": "再接続中…"
-      },
-      "lastSync": {
-        "label": "最終同期"
-      },
-      "error": {
-        "label": "エラー",
-        "missingFields": "すべての項目を入力してください",
-        "connectFailed": "接続に失敗しました",
-        "disconnectedDescription": "連携サーバーに再接続するまで、リモートデバイスは利用できません。",
-        "unconfiguredTitle": "デバイス間再生",
-        "unconfiguredDescription": "連携サーバーに接続してください"
-      },
-      "disconnect": "このデバイスを切断",
-      "connected": "接続済み",
-      "disconnected": "未接続",
-      "devices": "登録済みのデバイス",
-      "deviceCount": "{{count}} 台のデバイス",
-      "devicesDescription": "認識しやすいようにデバイスの名前を変更するか、古いセッションを取り消します。",
-      "deleteData": {
-        "label": "連携データをすべて削除",
-        "info": "連携サーバーからアカウントと同期済みデータをすべて削除します。"
-      },
-      "disconnectConfirm": {
-        "title": "このデバイスを切断しますか?",
-        "description": "これにより、このデバイスでのクロスデバイス同期が停止します。"
-      },
-      "revokeConfirm": {
-        "title": "デバイスのアクセスを取り消しますか？",
-        "description": "{{name}} のアクセスを取り消してもよろしいですか?"
-      },
-      "deleted": "連携データを削除しました",
-      "toast": {
-        "relaySuccess": "再生を引き継ぎました！",
-        "relayFailed": "再生の引き継ぎに失敗しました: {{code}}",
-        "exitRemoteControl": "リモート操作を終了しました",
-        "remoteControlSuccess": "{{name}} をリモート操作中",
-        "preparingRelay": "再生の引き継ぎを準備中...",
-        "sessionSuperseded": "このセッションは {{deviceName}} によって引き継がれ、再生が一時停止されました。"
-      },
-      "handoffError": {
-        "targetOffline": "デバイスがオフラインになりました。",
-        "snapshotExpired": "その再生スナップショットは古すぎて続行できません。",
-        "handoffConflict": "別の引き継ぎ操作により、このセッションはすでに引き継がれています。",
-        "sourceChanged": "転送が完了する前に再生元が変更されました。",
-        "sourcePauseTimeout": "再生元のデバイスから、期限内に一時停止の確認が届きませんでした。",
-        "unsupportedMedia": "このメディア タイプを別のデバイスで継続することはできません。",
-        "deviceRevoked": "このデバイスではデバイス間同期の使用が許可されなくなりました。",
-        "protocolIncompatible": "1 つ以上のデバイスで SZ Music を更新します。",
-        "forbidden": "現在、このデバイスの操作や再生の引き継ぎはできません。",
-        "fallback": "再生の引き継ぎに失敗しました: {{reason}}"
-      },
-      "handoff": {
-        "prepare": "曲を準備中...",
-        "relinquish": "再生元のデバイスを一時停止中...",
-        "commit": "このデバイスで再生を再開中...",
-        "committed": "再生を引き継ぎました！",
-        "processing": "再生を同期中..."
-      },
-      "deviceCount_one": "{{count}} 台のデバイス",
-      "deviceCount_other": "{{count}} 台のデバイス"
-    },
     "label": "設定",
     "options": {
       "appearance": "外観",
@@ -756,12 +616,12 @@
       "desktop": "デスクトップアプリケーション",
       "server": "サーバー",
       "privacy": "プライバシーとセキュリティ",
-      "storage": "オフライン体験",
-      "cross-device": "デバイス間連携"
+      "storage": "オフライン体験"
     },
     "server": {
       "group": "サーバー",
       "description": "起動時に使用するメインサーバーと任意のフォールバック URL を管理します。",
+      "keepLocalData": "同じサーバーのアドレスを変更するときに、ローカルライブラリとダウンロードを保持する",
       "primaryUrl": {
         "label": "メイン URL",
         "info": "アプリ起動時に最初に試すサーバー URL です。",
@@ -807,25 +667,15 @@
         "albumCoverForSongs": {
           "label": "常にアルバムカバーを使用する",
           "info": "有効にすると、すべての曲のアートワーク取得にアルバムカバーを使用し、読み込み時間を短縮します。"
-        },
-        "usePointerCursors": {
-          "label": "ポインタカーソルを使用する",
-          "info": "有効にすると、インタラクティブ要素のポインター カーソルが表示されます。無効にすると、ネイティブ アプリのエクスペリエンスに合わせてポインター カーソルが減少します。"
         }
       },
       "queue": {
         "colors": {
           "info": "有効にすると、現在のアルバムカバーの主要な色を背景色として使用します。",
-          "label": "ダイナミック背景色を有効にする",
-          "intensity": "背景色の強度"
+          "label": "ダイナミック背景色を有効にする"
         },
         "description": "再生キューと歌詞ページをカスタマイズします。",
         "group": "キューと歌詞"
-      },
-      "colors": {
-        "queue": {
-          "intensity": "背景色の強度"
-        }
       }
     },
     "audio": {
@@ -961,13 +811,8 @@
         "motionSpeed": "動きの速度",
         "motionSpeedInfo": "24 FPSのループ：0.5× / 0.75× / 1× / 1.5× / 2×は12 / 8 / 6 / 4 / 3秒です。",
         "motionDefault": "標準",
-        "macGroup": "イマーシブアートワーク",
         "disableProtection": "リソース保護を無効にする",
         "disableProtectionInfo": "モデルの自動ダウングレードを行わずに、熱、低電力モード、メモリ負荷にもかかわらず生成と再生が可能です。これにより、発熱とバッテリーの使用量が増加し、iOS がアプリを終了する可能性があります。システム制限、バックグラウンド ライフサイクル、モーションの削減は引き続き適用されます。",
-        "macImmersiveInfo": "カバーの端を自然に拡張した動画を生成し、プレーヤーで再利用します。",
-        "macWifiOnly": "従量制課金ではないネットワークでのみモデルをダウンロード",
-        "macWifiInfo": "従量制課金や通信制限のない Wi-Fi と Ethernet を使用します。オフにすると従量制課金のネットワークも許可します。",
-        "macDescription": "没入型のカバービデオを macOS 上でローカルに生成します。モデルはオンデマンドでダウンロードされます。準備されたビデオはプレーヤーで再利用できます。",
         "depthPreview": "正規化された深度マップ",
         "diagnostics": "macOS アートワークの診断"
       }
@@ -975,7 +820,7 @@
     "privacy": {
       "services": {
         "group": "外部サービス",
-        "description": "SZ Music がアクセスできる外部サービスを管理します。",
+        "description": "Aonsoku がアクセスできる外部サービスを管理します。",
         "lrclib": {
           "info": "LRCLIB は曲の歌詞を検索するために使用されます。",
           "label": "LRCLIB"
@@ -1116,9 +961,7 @@
           "playlist": "プレイリスト",
           "explicit": "明示的",
           "smart": "スマート",
-          "lru": "LRU",
-          "immersive-static": "イマーシブ静止画",
-          "immersive-dynamic": "イマーシブ動画"
+          "lru": "LRU"
         },
         "list": {
           "name": "名前",
@@ -1134,20 +977,12 @@
           "type_cover": "カバー",
           "type_album": "アルバム",
           "type_playlist": "プレイリスト",
-          "removedFromServer": "サーバーから削除済み",
-          "type_immersive-static": "イマーシブ静止画",
-          "type_immersive-dynamic": "イマーシブ動画"
+          "removedFromServer": "サーバーから削除済み"
         },
         "confirmDelete": {
           "title": "キャッシュ項目を削除しますか？",
           "description": "'{{name}}' をキャッシュから削除します。後で再ダウンロードできます。"
-        },
-        "videoInfo": "イマーシブ ビデオはモデル ファイルとは別のものです。使用中のビデオは保護されています。生成されたビデオは再構築できます。",
-        "refresh": "更新",
-        "clearVideos": "イマーシブカバー動画を削除",
-        "videoCleared": "{{deleted}} 本の動画を削除しました。 {{retained}} 個の使用中のファイルが保持されました。",
-        "inUse": "使用中",
-        "motionParameters": "振幅{{amplitude}}× · 速度{{speed}}×"
+        }
       },
       "smart": {
         "group": "スマートダウンロード",
@@ -1155,6 +990,8 @@
         "enabled": "スマートダウンロードを有効にする",
         "rule": {
           "favoriteSongs": "お気に入りの曲",
+          "favoriteAlbums": "お気に入りのアルバムの曲",
+          "favoriteArtists": "お気に入りのアーティストの曲",
           "favoritePlaylists": "お気に入りのプレイリスト"
         }
       }
@@ -1191,7 +1028,7 @@
         "description": "アプリケーションの更新を確認してインストールします。",
         "currentVersion": {
           "label": "現在のバージョン",
-          "info": "現在実行中の SZ Music のバージョンです。"
+          "info": "現在実行中の Aonsoku のバージョンです。"
         },
         "status": {
           "label": "更新ステータス",
@@ -1352,11 +1189,5 @@
       "cloud": "ネットワークが必要",
       "orphan": "サーバーから削除済み（オフラインでは再生可能）"
     }
-  },
-  "navigation": {
-    "back": "戻る"
-  },
-  "common": {
-    "noResults": "結果が見つかりません。"
   }
 }

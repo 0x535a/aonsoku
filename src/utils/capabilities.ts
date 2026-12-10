@@ -1,11 +1,10 @@
 import { Capacitor } from "@capacitor/core";
-import { hasElectronBridge, hasTauriBridge, isDesktop } from "./desktop";
+import { hasElectronBridge, isDesktop } from "./desktop";
 import { isIOS } from "./platform";
 
 export type PlatformRuntime =
   | "web"
   | "electron"
-  | "tauri"
   | "capacitor-ios"
   | "capacitor-android";
 
@@ -20,14 +19,6 @@ export interface PlaybackCapabilities {
 
 const runtimeCapabilities: Record<PlatformRuntime, PlaybackCapabilities> = {
   electron: {
-    canSetVolume: true,
-    requiresSystemVolume: false,
-    supportsSystemVolumeControl: false,
-    supportsWebAudioReplayGain: false,
-    supportsNativePlayback: true,
-    supportsBackgroundPlayback: true,
-  },
-  tauri: {
     canSetVolume: true,
     requiresSystemVolume: false,
     supportsSystemVolumeControl: false,
@@ -62,10 +53,6 @@ const runtimeCapabilities: Record<PlatformRuntime, PlaybackCapabilities> = {
 };
 
 export function detectRuntime(): PlatformRuntime {
-  if (hasTauriBridge()) {
-    return "tauri";
-  }
-
   if (isDesktop()) {
     return "electron";
   }
@@ -123,9 +110,8 @@ export interface DesktopCapabilities {
 
 export function getDesktopCapabilities(): DesktopCapabilities {
   const hasElectron = hasElectronBridge();
-  const hasTauri = hasTauriBridge();
   return {
-    hasDesktopIntegration: hasElectron || hasTauri,
+    hasDesktopIntegration: hasElectron,
     hasLanControl:
       hasElectron &&
       typeof window !== "undefined" &&

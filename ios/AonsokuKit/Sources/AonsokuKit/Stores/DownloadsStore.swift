@@ -1,3 +1,4 @@
+import AonsokuCoreGenerated
 import Foundation
 import Perception
 
@@ -15,6 +16,9 @@ public final class DownloadsStore {
     public private(set) var activeDownloads = ActiveDownloadsSummary()
     /// Increments when the index changes, for screens listing downloads.
     public private(set) var revision = 0
+    /// Settings → Storage → "Import downloads from Aonsoku Desktop…".
+    public internal(set) var desktopImport: DesktopImportState =
+        PlatformStorage.supportsDesktopDownloadsImport ? .idle : .unavailable
 
     @PerceptionIgnored public let audio: AudioService
     @PerceptionIgnored public let library: LibraryService
@@ -24,62 +28,77 @@ public final class DownloadsStore {
     @PerceptionIgnored public weak var toasts: ToastCenter?
     @PerceptionIgnored public var onAssetsCleared: (() -> Void)?
 
+    @PerceptionIgnored var coreOffline: @Sendable () async throws -> OfflineClient = { throw CoreHostFailure(.other) }
+    @PerceptionIgnored private var coreObservation: Task<Void, Never>?
+    @PerceptionIgnored private var coreRows: [String: CacheMetaRecord] = [:]
+    @PerceptionIgnored private var coreEntries: [OfflineDownloadEntry] = []
+    private var visibleRows: [String: CacheMetaRecord] { rows.merging(coreRows) { _, core in core } }
+
     @PerceptionIgnored private var rows: [String: CacheMetaRecord] = [:]
     @PerceptionIgnored private var progress: [String: DownloadProgress] = [:]
     @PerceptionIgnored private var progressOrder: [String] = []
-    @PerceptionIgnored private var pending: [String: PendingDownload] = [:]
     @PerceptionIgnored private var collectionSongIds: [String: [String]] = [:]
-    @PerceptionIgnored private var audioObservation: UUID?
     @PerceptionIgnored private var didToastBatchFailure = false
     @PerceptionIgnored private var started = false
     @PerceptionIgnored private var lifecycleGeneration: UInt64 = 0
-    @PerceptionIgnored private let now: @Sendable () -> Date
-    @PerceptionIgnored private let commands: DownloadCommands
+    @PerceptionIgnored let now: @Sendable () -> Date
+    // The desktop import (`DownloadsStore+DesktopImport.swift`) keeps its
+    // working state here, since extensions cannot add stored properties.
+    /// Where the desktop app's downloads are looked for without asking.
+    @PerceptionIgnored var desktopLocator: @Sendable () -> DesktopDataLocation? = {
+        DesktopDataLocator.defaultLocation()
+    }
+    @PerceptionIgnored var desktopLocation: DesktopDataLocation?
+    @PerceptionIgnored var desktopGeneration: UInt64 = 0
+    @PerceptionIgnored var desktopCancellation: DesktopImportCancellation?
+    /// Replace the import's file copy and free-space check in tests.
+    @PerceptionIgnored var desktopTransfer: DesktopFileTransfer?
+    @PerceptionIgnored var desktopAvailableCapacity: (@Sendable (URL) -> Int64?)?
 
     public init(
         audio: AudioService,
         library: LibraryService,
         repository: LibraryRepository,
-        settings: SettingsStore
-    ) {
-        self.audio = audio
-        self.library = library
-        self.repository = repository
-        self.settings = settings
-        now = { Date() }
-        commands = DownloadCommands(audio: audio)
-    }
-
-    init(
-        audio: AudioService,
-        library: LibraryService,
-        repository: LibraryRepository,
         settings: SettingsStore,
-        now: @escaping @Sendable () -> Date,
-        commands: DownloadCommands? = nil
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.audio = audio
         self.library = library
         self.repository = repository
         self.settings = settings
         self.now = now
-        self.commands = commands ?? DownloadCommands(audio: audio)
     }
 
     deinit {
-        if let audioObservation { audio.unsubscribe(audioObservation) }
+        coreObservation?.cancel()
     }
 
-    /// Subscribes to download and stream-cache events and loads the index.
+    /// Observes the core's offline state and loads the index.
     public func start() {
         guard !started else { return }
         started = true
         lifecycleGeneration &+= 1
         let generation = lifecycleGeneration
         reloadIndex()
-        audioObservation = audio.subscribe { [weak self] event in
-            Task { @MainActor [weak self] in
-                self?.handleAudioEvent(event)
+        coreObservation = Task { [weak self] in
+            do {
+                let client = try await self?.coreOffline()
+                guard let client else { return }
+                try Task.checkCancellation()
+                if let policy = self?.corePolicy {
+                    do { try await client.setPolicy(policy) }
+                    catch { if !Task.isCancelled { self?.toasts?.show(error: error) } }
+                }
+                try Task.checkCancellation()
+                let initial = try await client.getState()
+                guard !Task.isCancelled else { return }
+                self?.applyCoreOffline(initial)
+                for try await state in client.watchState() {
+                    guard !Task.isCancelled, let self else { break }
+                    applyCoreOffline(state)
+                }
+            } catch {
+                if !Task.isCancelled { self?.toasts?.show(error: error) }
             }
         }
         Task { [weak self] in
@@ -92,9 +111,12 @@ public final class DownloadsStore {
 
     public func stop() {
         lifecycleGeneration &+= 1
-        cancelAll()
-        if let audioObservation { audio.unsubscribe(audioObservation) }
-        audioObservation = nil
+        resetDesktopImport()
+        coreObservation?.cancel()
+        coreObservation = nil
+        coreRows.removeAll()
+        coreEntries.removeAll()
+        resetProgress()
         started = false
         rows = [:]
         collectionSongIds = [:]
@@ -106,13 +128,20 @@ public final class DownloadsStore {
         reloadIndex()
     }
 
+    /// Re-reads the index after the desktop import wrote to it. A stopped
+    /// store holds no account's downloads, so it stays empty.
+    func reloadAfterDesktopImport() {
+        guard started else { return }
+        reloadIndex()
+    }
+
     // MARK: State
 
     public func state(ofSong id: String) -> SongCacheState {
         if let progress = progress[id] {
             return .downloading(progress: progress.fraction)
         }
-        guard let row = rows[Self.audioKey(id)], fileExists(for: row) else {
+        guard let row = visibleRows[Self.audioKey(id)], fileExists(for: row) else {
             return .notCached
         }
         return .cached(
@@ -196,10 +225,12 @@ public final class DownloadsStore {
     }
 
     public func cancelAll() {
-        commands.cancel(nil)
+        Task { [weak self] in await self?.withOffline { try await $0.cancelAll() } }
+    }
+
+    private func resetProgress() {
         progress.removeAll()
         progressOrder.removeAll()
-        pending.removeAll()
         didToastBatchFailure = false
         updateActiveDownloads()
         revision += 1
@@ -228,7 +259,7 @@ public final class DownloadsStore {
     }
 
     public func downloadedSongs() async -> [Song] {
-        let ids = rows.values
+        let ids = visibleRows.values
             .filter {
                 $0.type == CachedItemType.audio.rawValue
                     && $0.source == CacheSource.explicit.rawValue
@@ -243,9 +274,10 @@ public final class DownloadsStore {
 
     public func items(filter: CacheFilter) async -> [CachedItem] {
         var values: [CachedItem] = []
-        for row in rows.values {
+        let names = await libraryNames()
+        for row in visibleRows.values {
             guard let type = CachedItemType(rawValue: row.type) else { continue }
-            let display = displayName(for: row, type: type)
+            let display = displayName(for: row, type: type, library: names)
             let item = CachedItem(
                 key: row.key,
                 itemId: row.id,
@@ -278,6 +310,16 @@ public final class DownloadsStore {
 
     /// Deletes audio and collection markers of one source.
     public func clear(source: CacheSource) async {
+        let matching = coreEntries.filter { Self.cacheSource($0.priority) == source }
+        let remaining = coreEntries.contains { Self.cacheSource($0.priority) != source &&
+            ($0.status == .completed || Self.isActive($0.status)) }
+        if !remaining, !matching.isEmpty {
+            await withOffline { try await $0.clearCache() }
+        } else {
+            for entry in matching {
+                await withOffline { try await $0.evict(.init(songId: entry.songId)) }
+            }
+        }
         if source == .explicit {
             let markerKeys = rows.values.filter {
                 $0.source == source.rawValue
@@ -288,24 +330,11 @@ public final class DownloadsStore {
             let kept = explicitCollectionSongIds()
             let songIds = Set(rows.values.filter {
                 $0.source == source.rawValue && $0.type == CachedItemType.audio.rawValue
-            }.map(\.id)).union(pending.compactMap { id, request in
-                request.source == .explicit ? id : nil
-            })
+            }.map(\.id))
             for id in songIds {
                 await removeExplicitSong(id, keptByCollections: kept)
             }
         } else {
-            if source == .smart {
-                let smartPending = pending.compactMap { id, request in
-                    request.source == .smart ? id : nil
-                }
-                for id in smartPending { cancelPending(id) }
-                for (id, request) in pending where
-                    request.source == .explicit && !request.triggers.isEmpty
-                {
-                    pending[id]?.triggers = []
-                }
-            }
             let values = rows.values.filter {
                 $0.source == source.rawValue && $0.type != CachedItemType.cover.rawValue
             }
@@ -343,9 +372,11 @@ public final class DownloadsStore {
         await refreshUsage()
     }
 
-    public func refreshUsage() async {
+    public func refreshUsage() async { updateUsage() }
+
+    private func updateUsage() {
         var next = CacheUsage()
-        for row in rows.values {
+        for row in visibleRows.values {
             let size = Int64(max(0, row.sizeBytes))
             if row.type == CachedItemType.cover.rawValue {
                 next.assets.sizeBytes += size
@@ -371,62 +402,24 @@ public final class DownloadsStore {
     /// favorite playlists, and removes smart entries that no longer match.
     /// Skipped on metered networks.
     public func applySmartRules() async {
+        let generation = lifecycleGeneration
         let rules = settings.settings.cache.smartRules
         guard !repository.connectivity.isMetered else { return }
 
         var targets: [String: Set<String>] = [:]
         if rules.enabled, rules.favoriteSongs {
-            let ids = favorites?.songIds ?? (try? library.starredIds().songIds) ?? []
+            let ids = favorites?.songIds ?? []
             for id in ids { targets[id, default: []].insert("favorite") }
         }
         if rules.enabled, rules.favoritePlaylists {
-            let playlists = (try? library.playlists(limit: Int.max).items) ?? []
-            var resolutionFailed = false
-            for playlist in playlists where playlist.starred != nil {
-                let detail: PlaylistDetail
-                if let cached = await repository.cachedPlaylist(id: playlist.id) {
-                    detail = cached
-                } else {
-                    do {
-                        detail = try await repository.playlist(id: playlist.id)
-                    } catch {
-                        resolutionFailed = true
-                        continue
-                    }
-                }
-                for song in detail.songs {
-                    targets[song.id, default: []].insert("playlist")
-                }
-            }
-            if resolutionFailed {
-                for row in rows.values where row.type == CachedItemType.audio.rawValue {
-                    let triggers = Self.triggers(from: row)
-                    guard triggers.contains("playlist")
-                            || (row.source == CacheSource.smart.rawValue && triggers.isEmpty)
-                    else {
-                        continue
-                    }
-                    targets[row.id, default: []].insert("playlist")
-                }
-                for (id, request) in pending {
-                    guard request.triggers.contains("playlist")
-                            || (request.source == .smart && request.triggers.isEmpty)
-                    else {
-                        continue
-                    }
-                    targets[id, default: []].insert("playlist")
-                }
-            }
+            // Incomplete membership is insufficient to decide which files can be evicted.
+            guard let ids = try? await repository.coreStarredPlaylistSongIDs() else { return }
+            for id in ids { targets[id, default: []].insert("playlist") }
         }
-        guard !Task.isCancelled else { return }
-
-        for id in Array(pending.keys) where targets[id] == nil {
-            guard let request = pending[id] else { continue }
-            if request.source == .smart {
-                cancelPending(id)
-            } else if request.source == .explicit, !request.triggers.isEmpty {
-                pending[id]?.triggers = []
-            }
+        guard !Task.isCancelled, generation == lifecycleGeneration else { return }
+        for entry in coreEntries where entry.priority == .smart && targets[entry.songId] == nil {
+            guard !Task.isCancelled, generation == lifecycleGeneration else { return }
+            await withOffline { try await $0.evict(.init(songId: entry.songId)) }
         }
 
         for var row in rows.values where row.type == CachedItemType.audio.rawValue {
@@ -458,6 +451,8 @@ public final class DownloadsStore {
     /// Deletes least recently used entries over the quotas.
     public func enforceQuotas() async {
         let cache = settings.settings.cache
+        let policy = corePolicy
+        await withOffline { try await $0.setPolicy(policy) }
         await evict(
             rows.values.filter {
                 $0.type == CachedItemType.audio.rawValue
@@ -472,60 +467,9 @@ public final class DownloadsStore {
         await refreshUsage()
     }
 
-    // MARK: Audio events
-
-    func handleAudioEvent(_ event: AudioServiceEvent) {
-        switch event {
-        case let .downloadProgress(songId, requestId, loaded, total):
-            guard let requestId,
-                  pending[songId]?.requestId == requestId else { return }
-            if progress[songId] == nil { progressOrder.append(songId) }
-            progress[songId] = DownloadProgress(loaded: loaded, total: total)
-            updateActiveDownloads()
-        case let .downloadCompleted(songId, requestId, file):
-            guard let requestId,
-                  let request = pending[songId],
-                  request.requestId == requestId else {
-                if pending[songId] == nil,
-                   rows[Self.audioKey(songId)] == nil {
-                    _ = try? audio.deleteAudioFile(songId: songId)
-                }
-                return
-            }
-            pending.removeValue(forKey: songId)
-            progress.removeValue(forKey: songId)
-            progressOrder.removeAll { $0 == songId }
-            recordAudio(file, source: request.source, triggers: request.triggers)
-            updateActiveDownloads()
-            Task { [weak self] in
-                await self?.refreshUsage()
-                await self?.enforceQuotas()
-            }
-        case let .downloadFailed(songId, requestId, message):
-            guard let requestId,
-                  pending[songId]?.requestId == requestId else {
-                return
-            }
-            pending.removeValue(forKey: songId)
-            progress.removeValue(forKey: songId)
-            progressOrder.removeAll { $0 == songId }
-            updateActiveDownloads()
-            if !didToastBatchFailure {
-                didToastBatchFailure = true
-                toasts?.show(.text(message), style: .error)
-            }
-        case let .streamCacheCompleted(songId, file):
-            guard rows[Self.audioKey(songId)] == nil else { return }
-            recordAudio(file, source: .lru, triggers: [])
-            Task { [weak self] in await self?.enforceQuotas() }
-        default:
-            break
-        }
-    }
-
     // MARK: Index
 
-    private func reloadIndex() {
+    func reloadIndex() {
         let values = (try? library.cacheMetadata()) ?? []
         rows = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0) })
         collectionSongIds.removeAll()
@@ -535,14 +479,6 @@ public final class DownloadsStore {
                 row.triggersJson != nil
             {
                 collectionSongIds[row.key] = Self.triggers(from: row)
-            } else if row.type == CachedItemType.album.rawValue,
-                let detail = try? library.album(id: row.id)
-            {
-                collectionSongIds[row.key] = detail.songs.map(\.id)
-            } else if row.type == CachedItemType.playlist.rawValue,
-                let detail = try? library.playlist(id: row.id)?.mediaValue
-            {
-                collectionSongIds[row.key] = detail.songs.map(\.id)
             }
         }
         revision += 1
@@ -625,43 +561,21 @@ public final class DownloadsStore {
     }
 
     private func enqueue(songs: [Song], source: CacheSource, triggers: [String]) async {
+        // A Companion preview is never kept for offline use.
+        let songs = songs.filter { !$0.isCompanionPreview }
         guard !songs.isEmpty else { return }
-        if pending.isEmpty { didToastBatchFailure = false }
         for song in songs {
-            let key = Self.audioKey(song.id)
-            if let existing = rows[key], fileExists(for: existing) {
-                let nextSource = Self.stronger(
-                    source,
-                    than: CacheSource(stored: existing.source)
-                )
-                let merged = Set(Self.triggers(from: existing)).union(triggers)
+            if let existing = rows[Self.audioKey(song.id)], fileExists(for: existing) {
                 var updated = existing
-                updated.source = nextSource.rawValue
-                updated.triggersJson = Self.encodeTriggers(Array(merged).sorted())
-                updated.lastAccessedAt = nowMilliseconds
+                updated.source = Self.stronger(source, than: CacheSource(stored: existing.source)).rawValue
                 upsert(updated)
-                continue
+            } else {
+                let priority: DownloadPriority = source == .explicit ? .rpcExplicit : .smart
+                await withOffline { _ = try await $0.enqueue(.init(
+                    format: nil, maxBitRate: nil, mimeType: nil, priority: priority, songId: song.id
+                )) }
             }
-            if rows[key] != nil { removeRows(keys: [key]) }
-            if let existing = pending[song.id] {
-                pending[song.id] = PendingDownload(
-                    requestId: existing.requestId,
-                    source: Self.stronger(source, than: existing.source),
-                    triggers: Array(Set(existing.triggers).union(triggers)).sorted()
-                )
-                continue
-            }
-            let requestId = UUID().uuidString
-            pending[song.id] = PendingDownload(
-                requestId: requestId,
-                source: source,
-                triggers: triggers
-            )
-            progress[song.id] = DownloadProgress(loaded: 0, total: 0)
-            progressOrder.append(song.id)
-            commands.start(song.id, requestId, nil, nil)
         }
-        updateActiveDownloads()
     }
 
     private func updateActiveDownloads() {
@@ -728,12 +642,10 @@ public final class DownloadsStore {
         keptByCollections: Set<String>
     ) async {
         if keptByCollections.contains(songId) { return }
-        if var request = pending[songId], request.source == .explicit {
-            if request.triggers.isEmpty {
-                cancelPending(songId)
-            } else {
-                request.source = .smart
-                pending[songId] = request
+        if coreEntries.contains(where: { $0.songId == songId && $0.priority == .rpcExplicit }) {
+            await withOffline {
+                try await $0.cancel(.init(songId: songId))
+                try await $0.evict(.init(songId: songId))
             }
         }
         let key = Self.audioKey(songId)
@@ -750,15 +662,6 @@ public final class DownloadsStore {
         await deleteRow(key: key, deleteFile: true)
     }
 
-    private func cancelPending(_ songId: String) {
-        guard pending.removeValue(forKey: songId) != nil else { return }
-        progress.removeValue(forKey: songId)
-        progressOrder.removeAll { $0 == songId }
-        commands.cancel(songId)
-        updateActiveDownloads()
-        revision += 1
-    }
-
     private func explicitCollectionSongIds() -> Set<String> {
         let markerKeys = Set(rows.values.compactMap { row -> String? in
             guard row.source == CacheSource.explicit.rawValue,
@@ -773,6 +676,9 @@ public final class DownloadsStore {
     }
 
     private func deleteRow(key: String, deleteFile: Bool) async {
+        if deleteFile, let row = coreRows[key] {
+            await withOffline { try await $0.evict(.init(songId: row.id)) }
+        }
         guard let row = rows[key] else { return }
         if deleteFile {
             if row.type == CachedItemType.audio.rawValue {
@@ -799,6 +705,7 @@ public final class DownloadsStore {
     private func fileExists(for row: CacheMetaRecord) -> Bool {
         switch CachedItemType(rawValue: row.type) {
         case .audio:
+            if coreRows[row.key] != nil { return true }
             return (try? audio.resolveAudioFile(songId: row.id)) != nil
         case .cover:
             return library.coverSize(id: row.id) != nil
@@ -811,29 +718,24 @@ public final class DownloadsStore {
 
     private func displayName(
         for row: CacheMetaRecord,
-        type: CachedItemType
+        type: CachedItemType,
+        library names: LibraryNames
     ) -> (name: String, subtitle: String?) {
         switch type {
         case .audio:
-            let song = try? library.songs(ids: [row.id]).first?.mediaValue
+            let song = names.songs[row.id]
             return (song?.title ?? row.id, song?.artist)
         case .album:
-            let album = try? library.album(id: row.id)?.album.mediaValue
+            let album = names.albums[row.id]
             return (album?.name ?? row.id, album?.artist)
         case .playlist:
-            let playlist = try? library.playlist(id: row.id)?.mediaValue.playlist
-            return (playlist?.name ?? row.id, nil)
+            if row.id == Playlist.favoritesID {
+                return (repository.favoritesPlaylistName(), nil)
+            }
+            return (names.playlists[row.id]?.name ?? row.id, nil)
         case .cover:
-            if let album = try? library.albums(limit: Int.max).items.first(where: {
-                $0.coverArt == row.id
-            })?.mediaValue {
-                return (album.name, album.artist)
-            }
-            if let artist = try? library.artists(limit: Int.max).items.first(where: {
-                $0.coverArt == row.id
-            })?.mediaValue {
-                return (artist.name, nil)
-            }
+            if let album = names.albumsByCover[row.id] { return (album.name, album.artist) }
+            if let artist = names.artistsByCover[row.id] { return (artist.name, nil) }
             return (row.id, nil)
         }
     }
@@ -880,12 +782,6 @@ public final class DownloadsStore {
     }
 }
 
-private struct PendingDownload {
-    var requestId: String
-    var source: CacheSource
-    var triggers: [String]
-}
-
 private struct DownloadProgress {
     var loaded: Int64
     var total: Int64
@@ -896,27 +792,101 @@ private struct DownloadProgress {
     }
 }
 
-struct DownloadCommands {
-    var start: (String, String, Int?, String?) -> Void
-    var cancel: (String?) -> Void
+/// Library names for the cache manager's rows.
+private struct LibraryNames {
+    var songs: [String: Song] = [:]
+    var albums: [String: Album] = [:]
+    var playlists: [String: Playlist] = [:]
+    var albumsByCover: [String: Album] = [:]
+    var artistsByCover: [String: Artist] = [:]
+}
 
-    init(audio: AudioService) {
-        start = {
-            audio.downloadAudioFile(
-                songId: $0,
-                requestId: $1,
-                maxBitRate: $2,
-                format: $3
-            )
+extension DownloadsStore {
+    private func libraryNames() async -> LibraryNames {
+        var names = LibraryNames()
+        let snapshot = await repository.cachedLibraryNames()
+        for song in snapshot.songs { names.songs[song.id] = song }
+        for album in snapshot.albums {
+            names.albums[album.id] = album
+            if let cover = album.coverArt { names.albumsByCover[cover] = album }
         }
-        cancel = { audio.cancelDownload(songId: $0) }
+        for playlist in snapshot.playlists { names.playlists[playlist.id] = playlist }
+        for artist in snapshot.artists {
+            if let cover = artist.coverArt { names.artistsByCover[cover] = artist }
+        }
+        return names
     }
 
-    init(
-        start: @escaping (String, String, Int?, String?) -> Void,
-        cancel: @escaping (String?) -> Void
-    ) {
-        self.start = start
-        self.cancel = cancel
+    private var corePolicy: OfflinePolicy {
+        let streamCacheQuota = settings.settings.cache.lruQuota
+        return .init(allowMeteredExplicitDownloads: true, allowMeteredSmartDownloads: false,
+                     maxCacheBytes: String(streamCacheQuota == 0 ? Int64.max : streamCacheQuota))
+    }
+
+    private func withOffline(_ action: (OfflineClient) async throws -> Void) async {
+        guard started, !Task.isCancelled else { return }
+        let generation = lifecycleGeneration
+        do {
+            let client = try await coreOffline()
+            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            try await action(client)
+        } catch {
+            if generation == lifecycleGeneration, !Task.isCancelled { toasts?.show(error: error) }
+        }
+    }
+
+    private static func isActive(_ status: DownloadStatus) -> Bool {
+        status == .queued || status == .downloading || status == .pausedMetered
+    }
+
+    private static func cacheSource(_ priority: DownloadPriority) -> CacheSource {
+        switch priority {
+        case .rpcExplicit: .explicit
+        case .smart: .smart
+        case .lru, .playing: .lru
+        }
+    }
+
+    private func applyCoreOffline(_ state: OfflineStateSnapshot) {
+        let active = state.downloads.filter { $0.priority != .lru && Self.isActive($0.status) }
+        let running = active.filter { $0.status == .downloading }
+        let fractions = state.progress ?? [:]
+        progressOrder = active.map(\.songId)
+        progress = Dictionary(uniqueKeysWithValues: active.map { entry in
+            let fraction = fractions[entry.songId]
+            return (entry.songId, DownloadProgress(
+                loaded: Int64((fraction ?? 0) * 100), total: fraction == nil ? 0 : 100
+            ))
+        })
+        updateActiveDownloads()
+        if !running.isEmpty { didToastBatchFailure = false }
+        let previouslyActive = Set(coreEntries.filter { $0.priority != .lru && Self.isActive($0.status) }.map(\.songId))
+        if !didToastBatchFailure, let failed = state.downloads.first(where: {
+            $0.status == .failed && previouslyActive.contains($0.songId)
+        }) {
+            didToastBatchFailure = true
+            toasts?.show(error: OfflineEnqueueError.offlineError(kind: failed.errorKind ?? .network))
+        }
+        let previousCachedKeys = Set(coreRows.keys)
+        coreEntries = state.downloads
+        coreRows = Dictionary(uniqueKeysWithValues: (state.cachedSongs ?? []).map { song in
+            let key = Self.audioKey(song.songId)
+            let timestamp = Int(song.lastAccessedAtMs) ?? 0
+            return (key, CacheMetaRecord(
+                key: key, id: song.songId, type: CachedItemType.audio.rawValue,
+                source: Self.cacheSource(song.priority).rawValue, triggersJson: nil, coverSize: nil,
+                sizeBytes: Int(song.sizeBytes) ?? 0, cachedAt: coreRows[key]?.cachedAt ?? timestamp,
+                lastAccessedAt: timestamp, removedFromServer: rows[key]?.removedFromServer
+            ))
+        })
+        if previousCachedKeys != Set(coreRows.keys) {
+            NotificationCenter.default.post(name: .aonsokuNativeLibraryChanged, object: nil)
+        }
+        updateUsage()
+        if state.cachedSongs == nil {
+            usage.lru.count += Int(state.cachedCount)
+            usage.lru.sizeBytes += Int64(state.totalCachedBytes) ?? 0
+        }
+        revision += 1
     }
 }

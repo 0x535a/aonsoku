@@ -7,48 +7,94 @@ import SwiftUI
 struct ArtworkImage: View {
     let id: String?
     var size: ArtworkSize = .medium
-    var cornerRadius: CGFloat = 8
+    /// Nil follows `Layout.artworkRadius(side:)` for the size it is drawn at.
+    var cornerRadius: CGFloat?
     /// Round, for artists.
     var isCircular = false
     var placeholder = "music.note"
+    var artworkShadow: ArtworkShadow?
+
+    #if os(iOS)
+    @Environment(\.albumZoomSlot) private var albumZoomSlot
+    @Environment(\.colorScheme) private var colorScheme
+    #endif
 
     var body: some View {
         WithPerceptionTracking {
             ArtworkReader(id: id, size: size) { image in
                 WithPerceptionTracking {
-                    Rectangle()
-                        .fill(AppStyle.tertiaryFill)
-                        .overlay {
-                            WithPerceptionTracking {
-                                if let image {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .transition(.opacity)
-                                } else {
-                                    PlaceholderSymbol(name: placeholder)
-                                }
-                            }
-                        }
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(shape)
-                        .overlay {
-                            WithPerceptionTracking {
-                                shape.stroke(.primary.opacity(0.08), lineWidth: 0.5)
-                            }
-                        }
-                        .animation(.easeOut(duration: 0.2), value: image != nil)
+                    cover(image)
                 }
             }
             .accessibilityHidden(true)
         }
     }
 
+    @ViewBuilder
+    private func cover(_ image: PlatformImage?) -> some View {
+        #if os(iOS)
+        if let albumZoomSlot {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    albumZoomSlot.host(coverID: id) {
+                        surface(image).environment(\.colorScheme, colorScheme)
+                    }
+                }
+        } else {
+            surface(image)
+        }
+        #else
+        surface(image)
+        #endif
+    }
+
+    private func surface(_ image: PlatformImage?) -> some View {
+        Rectangle()
+            .fill(AppStyle.tertiaryFill)
+            .overlay {
+                if let image, isCircular {
+                    Image(platformImage: image).resizable().scaledToFill()
+                        .transition(.opacity)
+                } else if let image {
+                    // A cover that is not square sits whole in the middle
+                    // of its box, as in the web player.
+                    Image(platformImage: image).resizable().scaledToFit()
+                        .clipShape(ArtworkShape(cornerRadius: cornerRadius))
+                        .transition(.opacity)
+                } else {
+                    PlaceholderSymbol(name: placeholder)
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(shape)
+            .overlay { shape.stroke(.primary.opacity(0.08), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(artworkShadow?.opacity ?? 0),
+                    radius: artworkShadow?.radius ?? 0, y: artworkShadow?.y ?? 0)
+            .animation(.easeOut(duration: 0.2), value: image != nil)
+    }
+
     private var shape: AnyShape {
         isCircular
             ? AnyShape(Circle())
-            : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            : AnyShape(ArtworkShape(cornerRadius: cornerRadius))
     }
+}
+
+/// A cover's outline: rounded by `Layout.artworkRadius(side:)` for the size
+/// it is drawn at, or by a fixed radius when one is given.
+nonisolated struct ArtworkShape: Shape {
+    var cornerRadius: CGFloat?
+
+    func path(in rect: CGRect) -> Path {
+        let radius = cornerRadius ?? Layout.artworkRadius(side: min(rect.width, rect.height))
+        return RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+    }
+}
+
+struct ArtworkShadow {
+    let opacity: Double
+    let radius: CGFloat
+    let y: CGFloat
 }
 
 /// Cover art filling whatever frame it is given, cropped around `focus`,
@@ -68,7 +114,7 @@ struct ArtworkBackdrop: View {
                         WithPerceptionTracking {
                             if let image {
                                 let frame = Self.fill(image.size, in: proxy.size, focus: focus)
-                                Image(uiImage: image)
+                                Image(platformImage: image)
                                     .resizable()
                                     .frame(width: frame.width, height: frame.height)
                                     .offset(x: frame.minX, y: frame.minY)
@@ -106,7 +152,7 @@ struct ArtworkBackdrop: View {
 struct ArtworkReader<Content: View>: View {
     let id: String?
     var size: ArtworkSize = .medium
-    @ViewBuilder let content: (UIImage?) -> Content
+    @ViewBuilder let content: (PlatformImage?) -> Content
 
     @Environment(AppModel.self) private var app
     @State private var loaded: LoadedImage?
@@ -132,11 +178,10 @@ struct ArtworkReader<Content: View>: View {
         id.map { "\($0)@\(size.rawValue)" }
     }
 
-    private var currentImage: UIImage? {
+    private var currentImage: PlatformImage? {
         guard let key, let id else { return nil }
         if let loaded, loaded.key == key { return loaded.image }
-        return app.artwork.cachedImage(for: id, size: size)
-            ?? app.artwork.previewImage(for: id, size: size)
+        return ArtworkLoader(artwork: app.artwork).cachedImage(id: id, size: size)
     }
 
     private func load() async {
@@ -154,7 +199,7 @@ struct AvatarImage: View {
     var size: CGFloat = 32
 
     @Environment(AppModel.self) private var app
-    @State private var image: UIImage?
+    @State private var image: PlatformImage?
 
     var body: some View {
         WithPerceptionTracking {
@@ -168,7 +213,7 @@ struct AvatarImage: View {
                 .overlay {
                     WithPerceptionTracking {
                         if let image {
-                            Image(uiImage: image)
+                            Image(platformImage: image)
                                 .resizable()
                                 .scaledToFill()
                         } else {
@@ -190,7 +235,7 @@ struct AvatarImage: View {
 
 private struct LoadedImage {
     let key: String
-    let image: UIImage
+    let image: PlatformImage
 }
 
 private struct PlaceholderSymbol: View {

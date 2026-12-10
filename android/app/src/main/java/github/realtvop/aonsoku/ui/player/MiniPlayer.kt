@@ -20,7 +20,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +35,7 @@ import github.realtvop.aonsoku.LocalAppGraph
 import github.realtvop.aonsoku.i18n.t
 import github.realtvop.aonsoku.player.PlayerController
 import github.realtvop.aonsoku.player.PlayerState
+import github.realtvop.aonsoku.ui.companion.CompanionPreviewBadge
 import github.realtvop.aonsoku.ui.components.CoverImage
 import github.realtvop.aonsoku.ui.components.CoverKind
 import github.realtvop.aonsoku.ui.components.queueSongCoverArt
@@ -110,9 +110,10 @@ fun MiniPlayer(
                         )
                     }
                 }
+                // Pause stays while the song waits for audio, with no sign
+                // of the wait here: only the full player's seek bar shows it.
                 IconButton(onClick = player::togglePlayPause) {
                     when {
-                        state.isLoading -> LoadingIndicator(modifier = Modifier.size(28.dp))
                         state.isPlaying -> Icon(
                             Icons.Rounded.Pause,
                             contentDescription = t("player.tooltips.pause"),
@@ -159,12 +160,15 @@ private fun MiniArtwork(state: PlayerState) {
         }
         return
     }
-    CoverImage(
-        art = queueSongCoverArt(song),
-        modifier = Modifier.size(44.dp),
-        kind = CoverKind.Song,
-        shape = MaterialTheme.shapes.small,
-    )
+    Box(modifier = Modifier.size(44.dp)) {
+        CoverImage(
+            art = queueSongCoverArt(song),
+            modifier = Modifier.fillMaxSize(),
+            kind = CoverKind.Song,
+            shape = MaterialTheme.shapes.small,
+        )
+        if (state.isCompanionPreview) CompanionPreviewBadge(Modifier.matchParentSize())
+    }
 }
 
 @Composable

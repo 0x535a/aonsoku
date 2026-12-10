@@ -3,7 +3,6 @@ import { dynamicCover, isDynamicCoverAvailable } from ".";
 import type { DynamicCoverProvider, DynamicCoverVideo } from "./types";
 
 vi.mock("@/utils/capabilities", () => ({ getRuntime: () => "web" }));
-vi.mock("./tauri", () => ({ isMacArtworkAvailable: () => false }));
 vi.mock("@aonsoku/capacitor-native/preferences", () => ({
   AonsokuNativePreferences: {},
 }));

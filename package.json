@@ -2,7 +2,6 @@
   "name": "aonsoku",
   "private": true,
   "version": "0.30.0",
-  "packageManager": "pnpm@11.8.0",
   "description": "A modern desktop client for Navidrome/Subsonic servers.",
   "author": {
     "name": "realtvop"
@@ -18,19 +17,14 @@
     "build:mobile": "tsc && vite build --mode mobile",
     "preview": "vite preview",
     "lint": "biome lint",
-    "i18n:check": "node scripts/i18n/check.mjs",
     "lint:fix": "biome lint --write",
     "lint:check": "biome check --write",
     "lint:format": "biome format --write",
-    "cy:open": "cypress open",
-    "test": "cypress run --component",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
     "electron:start": "electron-forge start",
     "electron:dev": "electron-vite dev",
     "electron:build": "electron-vite build",
-    "tauri:dev": "pnpm dlx @tauri-apps/cli@2.10.1 dev",
-    "tauri:build": "pnpm dlx @tauri-apps/cli@2.10.1 build",
     "make": "pnpm native-audio:verify-package:strict && node scripts/native-audio/run-packaged-smoke.mjs --only linux && pnpm electron:build && electron-forge make",
     "publish": "pnpm native-audio:verify-package:strict && node scripts/native-audio/run-packaged-smoke.mjs --only linux && pnpm electron:build && electron-forge publish",
     "native-audio:build": "node electron/main/native/audio/libmpv/build-addon.mjs",
@@ -70,6 +64,7 @@
   "dependencies": {
     "@aonsoku/audio-contract": "workspace:*",
     "@aonsoku/capacitor-native": "workspace:*",
+    "@aonsoku/core": "workspace:*",
     "@applemusic-like-lyrics/core": "0.2.0",
     "@applemusic-like-lyrics/lyric": "0.3.0",
     "@applemusic-like-lyrics/react": "0.2.0",
@@ -198,8 +193,6 @@
     "@vitest/ui": "4.1.5",
     "autoprefixer": "10.5.0",
     "capacitor-set-version": "^2.2.0",
-    "cypress": "14.5.4",
-    "cypress-real-events": "1.15.0",
     "electron": "39.8.9",
     "electron-vite": "3.1.0",
     "fake-indexeddb": "6.2.5",
@@ -210,6 +203,22 @@
     "typescript": "5.9.3",
     "vite": "6.4.2",
     "vitest": "4.1.5"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@applemusic-like-lyrics/core",
+      "@applemusic-like-lyrics/lyric",
+      "@applemusic-like-lyrics/react",
+      "bufferutil",
+      "electron",
+      "electron-winstaller",
+      "esbuild",
+      "fs-xattr",
+      "macos-alias",
+      "register-scheme",
+      "sharp",
+      "utf-8-validate"
+    ]
   },
   "electron": {
     "window": {

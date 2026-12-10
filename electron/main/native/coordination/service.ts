@@ -1,3 +1,4 @@
+import { COORDINATION_PROTOCOL_VERSION, coordinationTicketUrl } from "@aonsoku/core/coordination-shared";
 import { randomUUID } from "node:crypto";
 import type {
   CoordinationConfigOptions,
@@ -99,7 +100,7 @@ export class DesktopNativeCoordinationService {
   async connect(options: CoordinationConnectOptions): Promise<void> {
     await this.disconnect();
     this.setState("connecting", options.deviceId);
-    const url = `${options.wsUrl}?ticket=${encodeURIComponent(options.ticket)}`;
+    const url = coordinationTicketUrl(options.wsUrl, options.ticket);
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
@@ -120,7 +121,7 @@ export class DesktopNativeCoordinationService {
           lastSeq: options.lastSeq ?? this.store.get("lastSeq") ?? 0,
         });
         this.heartbeat = setInterval(() => {
-          this.send({ version: 1, messageId: randomUUID(), type: "heartbeat" });
+          this.send({ version: COORDINATION_PROTOCOL_VERSION, messageId: randomUUID(), type: "heartbeat" });
         }, 15_000);
         resolve();
       });
@@ -165,13 +166,22 @@ export class DesktopNativeCoordinationService {
 
   publishSnapshot(options: CoordinationSnapshotOptions): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "snapshot",
       sessionId: options.sessionId,
       generation: options.generation,
       snapshotRevision: options.snapshotRevision,
       snapshot: JSON.parse(options.snapshotJson),
+    });
+  }
+
+  /** Withdraws this device's published snapshot (renderer-owned playback). */
+  withdrawSnapshot(): void {
+    this.send({
+      version: COORDINATION_PROTOCOL_VERSION,
+      messageId: randomUUID(),
+      type: "withdraw_snapshot",
     });
   }
 
@@ -182,7 +192,7 @@ export class DesktopNativeCoordinationService {
     messageId?: string;
   }): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: options.messageId ?? randomUUID(),
       type: "command",
       targetDeviceId: options.targetDeviceId,
@@ -209,7 +219,7 @@ export class DesktopNativeCoordinationService {
     expectedSnapshotRevision: number,
   ): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "handoff_candidate_request",
       sourceDeviceId,
@@ -238,7 +248,7 @@ export class DesktopNativeCoordinationService {
     sessionId: string,
   ): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "target_ready",
       transactionId,
@@ -254,7 +264,7 @@ export class DesktopNativeCoordinationService {
     snapshotJson: string;
   }): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "relinquish_ack",
       transactionId: options.transactionId,
@@ -270,7 +280,7 @@ export class DesktopNativeCoordinationService {
     this.activeControlTarget = targetDeviceId;
     this.playback?.setControlling(true);
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "control_session_begin",
       targetDeviceId,
@@ -281,7 +291,7 @@ export class DesktopNativeCoordinationService {
     this.activeControlTarget = null;
     this.playback?.setControlling(false);
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "control_session_end",
     });
@@ -289,7 +299,7 @@ export class DesktopNativeCoordinationService {
 
   requestSnapshots(): void {
     this.send({
-      version: 1,
+      version: COORDINATION_PROTOCOL_VERSION,
       messageId: randomUUID(),
       type: "request_snapshots",
     });
@@ -318,6 +328,10 @@ export class DesktopNativeCoordinationService {
         this.generationByDevice.set(envelope.deviceId, envelope.generation);
       if (typeof envelope.snapshotRevision === "number")
         this.revisionByDevice.set(envelope.deviceId, envelope.snapshotRevision);
+    }
+    if (envelope.type === "snapshot_withdrawn" && typeof envelope.deviceId === "string") {
+      this.generationByDevice.delete(envelope.deviceId);
+      this.revisionByDevice.delete(envelope.deviceId);
     }
     if (envelope.type === "command_ack") {
       this.emit("coordinationAck", {
@@ -348,7 +362,7 @@ export class DesktopNativeCoordinationService {
         .catch((error) => {
           this.emit("coordinationEvent", {
             envelopeJson: JSON.stringify({
-              version: 1,
+              version: COORDINATION_PROTOCOL_VERSION,
               messageId: randomUUID(),
               type: "handoff_failed",
               transactionId: envelope.transactionId,
@@ -365,7 +379,7 @@ export class DesktopNativeCoordinationService {
     if (!this.playback && envelope.type === "command") {
       // Web Audio fallback uses the same immediate ACK behavior as wsClient.
       this.send({
-        version: 1,
+        version: COORDINATION_PROTOCOL_VERSION,
         messageId: envelope.messageId,
         type: "command_ack",
         result: { status: "ok" },

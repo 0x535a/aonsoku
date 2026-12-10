@@ -41,7 +41,7 @@ import {
   useReplayGainState,
 } from "@/store/player.store";
 import { getPlaybackCapabilities, getRuntime } from "@/utils/capabilities";
-import { logger } from "@/utils/logger";
+import { logger, redactMediaUrl } from "@/utils/logger";
 import { calculateReplayGain, ReplayGainParams } from "@/utils/replayGain";
 import { manageMediaSession } from "@/utils/setMediaSession";
 import { perceptualToGain } from "@/utils/volume";
@@ -55,8 +55,6 @@ type AudioPlayerProps = ComponentPropsWithoutRef<"audio"> & {
   onReplayGainError?: () => void;
   songId?: string;
 };
-
-const TAURI_INCOMPLETE_END_TOLERANCE_SECONDS = 2;
 
 export function AudioPlayer({
   audioRef,
@@ -103,7 +101,6 @@ export function AudioPlayer({
     kind: PlaybackBackendKind;
     unregisterBackend: () => void;
   } | null>(null);
-  const backendPlaybackSyncRef = useRef<"play" | "pause" | null>(null);
   const sessionRef = useRef(new PlaybackSession<HTMLAudioElement>());
 
   const cancelRetry = useCallback(() => {
@@ -114,8 +111,6 @@ export function AudioPlayer({
     setBufferedProgress: setStoreBufferedProgress,
     setCurrentDuration: setStoreCurrentDuration,
     setIsBuffering: setStoreIsBuffering,
-    setIsTransitioning,
-    setPlayingState,
     setProgress: setStoreProgress,
   } = usePlayerActions();
 
@@ -224,23 +219,11 @@ export function AudioPlayer({
   useEffect(() => {
     if (src !== audioSrc) {
       const currentProgress = usePlayerStore.getState().playerProgress.progress;
-      // Only carry the current position over when reloading the *same* source
-      // (stream→cache swap, replaygain toggle) or on the first load after an app
-      // restart (persisted resume — loadedSourceId is still undefined). Switching
-      // to a different song must start from 0: late progress events from the
-      // previous track can bump the store progress back up before this effect
-      // runs, and stashing it as a resume position leaks the old position onto
-      // the new song (observed on the Tauri backend).
-      const previousSourceId = sessionRef.current.loadedSourceId;
-      const isDifferentSong =
-        previousSourceId !== undefined && previousSourceId !== songId;
-      const resumePosition =
-        !isDifferentSong && currentProgress > 0 ? currentProgress : undefined;
       const sourceChange = sessionRef.current.beginSourceChange(songId, {
-        resumePosition,
+        resumePosition: currentProgress > 0 ? currentProgress : undefined,
       });
       logger.info(
-        `[AudioSrcChange] newSrc=${src?.slice(-60)} | oldSrc=${audioSrc?.slice(-60)} | cancelledRetry=${sourceChange.cancelledRetry} | retryCount=${sourceChange.retryCount} | resumePosition=${resumePosition ?? "none"} | isDifferentSong=${isDifferentSong} | srcChangingRef=true`,
+        `[AudioSrcChange] newSrc=${redactMediaUrl(src).slice(-60)} | oldSrc=${redactMediaUrl(audioSrc).slice(-60)} | cancelledRetry=${sourceChange.cancelledRetry} | retryCount=${sourceChange.retryCount} | resumePosition=${currentProgress} | srcChangingRef=true`,
       );
 
       const state = usePlayerStore.getState();
@@ -252,7 +235,7 @@ export function AudioPlayer({
         getQueueController().consumeNativeDrivenTransition();
       if (isNativeTransition) {
         logger.info(
-          `[AudioSrcChange:SKIP] reason=nativeDrivenTransition | songId=${songId} | src=${src?.slice(-60)}`,
+          `[AudioSrcChange:SKIP] reason=nativeDrivenTransition | songId=${songId} | src=${redactMediaUrl(src).slice(-60)}`,
         );
         sessionRef.current.markLoopRestartSyncHandled();
         setAudioSrc(src || undefined);
@@ -287,12 +270,10 @@ export function AudioPlayer({
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !metadata) return;
-    const entry = getPlaybackBackendEntry(audio);
-    if (!entry) return;
-    if (entry.kind === "native" && getRuntime() !== "electron") return;
+    if (!playbackCapabilities.supportsNativePlayback) return;
 
-    entry.backend.updateMetadata(metadata);
-  }, [audioRef, getPlaybackBackendEntry, metadata]);
+    getPlaybackBackend(audio)?.updateMetadata(metadata);
+  }, [audioRef, getPlaybackBackend, metadata, playbackCapabilities]);
 
   const audioVolume = useMemo(
     () =>
@@ -358,7 +339,7 @@ export function AudioPlayer({
     (audio: HTMLAudioElement, contextLabel: string) => {
       const state = usePlayerStore.getState();
       logger.info(
-        `[safePlay] source=${contextLabel} | readyState=${audio.readyState} | currentTime=${audio.currentTime.toFixed(2)} | paused=${audio.paused} | ended=${audio.ended} | src=${audio.src?.slice(-60)}`,
+        `[safePlay] source=${contextLabel} | readyState=${audio.readyState} | currentTime=${audio.currentTime.toFixed(2)} | paused=${audio.paused} | ended=${audio.ended} | src=${redactMediaUrl(audio.src).slice(-60)}`,
       );
       if (state.playerState.isPlaying && !state.remoteControl.active) {
         manageMediaSession.ensurePlaybackStatePlaying();
@@ -394,7 +375,7 @@ export function AudioPlayer({
   const pauseAudio = useCallback(
     (audio: HTMLAudioElement) => {
       logger.info(
-        `[pauseAudio] currentTime=${audio.currentTime.toFixed(2)} | duration=${audio.duration?.toFixed(2)} | src=${audio.src?.slice(-60)}`,
+        `[pauseAudio] currentTime=${audio.currentTime.toFixed(2)} | duration=${audio.duration?.toFixed(2)} | src=${redactMediaUrl(audio.src).slice(-60)}`,
       );
       const pending = sessionRef.current.consumePlayPromise();
       if (pending) {
@@ -451,8 +432,6 @@ export function AudioPlayer({
           `[scheduleRetry] attempt=${result.attempt}/5 | delay=${result.delay}ms | fromPosition=${result.resumePosition.toFixed(2)}`,
         );
       }
-
-      return result;
     },
     [
       audioRef,
@@ -470,7 +449,7 @@ export function AudioPlayer({
 
     const errorCode = audio.error?.code;
     logger.info(
-      `[onError] code=${errorCode} | message=${audio.error?.message} | mediaType=${isSong ? "song" : isRadio ? "radio" : "unknown"} | retryAttempt=${sessionRef.current.retryCount + 1}/5 | src=${audio.src?.slice(-60)}`,
+      `[onError] code=${errorCode} | message=${audio.error?.message} | mediaType=${isSong ? "song" : isRadio ? "radio" : "unknown"} | retryAttempt=${sessionRef.current.retryCount + 1}/5 | src=${redactMediaUrl(audio.src).slice(-60)}`,
     );
 
     switch (errorCode) {
@@ -536,11 +515,7 @@ export function AudioPlayer({
       );
 
       if (shouldRetryPlaybackError(event, { isRadio })) {
-        setStoreIsBuffering(true);
-        const result = scheduleRetry(audio);
-        if (result.type === "offline" || result.type === "failed") {
-          setStoreIsBuffering(false);
-        }
+        scheduleRetry(audio);
         return;
       }
 
@@ -549,21 +524,12 @@ export function AudioPlayer({
         return;
       }
 
-      setStoreIsBuffering(false);
       if (isSong || isRadio) {
         onPlaybackError?.();
         cancelRetry();
       }
     },
-    [
-      audioRef,
-      cancelRetry,
-      isRadio,
-      isSong,
-      onPlaybackError,
-      scheduleRetry,
-      setStoreIsBuffering,
-    ],
+    [audioRef, cancelRetry, isRadio, isSong, onPlaybackError, scheduleRetry],
   );
 
   const handleAudioErrorRef = useRef(handleAudioError);
@@ -581,14 +547,6 @@ export function AudioPlayer({
     },
     [seekAudio, setStoreProgress],
   );
-
-  const consumeBackendPlaybackSync = useCallback((action: "play" | "pause") => {
-    const pending = backendPlaybackSyncRef.current;
-    if (!pending) return false;
-
-    backendPlaybackSyncRef.current = null;
-    return pending === action;
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -624,9 +582,7 @@ export function AudioPlayer({
     if (!audio) return;
 
     const backendEntry = getPlaybackBackendEntry(audio);
-    if (!backendEntry || backendEntry.kind === "web") return;
-
-    const isTauriBackend = backendEntry.kind === "tauri";
+    if (!backendEntry || backendEntry.kind !== "native") return;
 
     const unsubscribeProgress = backendEntry.backend.subscribe(
       "progress",
@@ -637,12 +593,6 @@ export function AudioPlayer({
           });
         }
         setStoreBufferedProgress(event.bufferedTime);
-        if (isTauriBackend && event.duration > 0) {
-          manageMediaSession.setPositionState(
-            event.duration,
-            event.currentTime,
-          );
-        }
       },
     );
     const unsubscribeDuration = backendEntry.backend.subscribe(
@@ -657,10 +607,6 @@ export function AudioPlayer({
             applyPendingResume(audio);
           }
           sessionRef.current.finishCanPlay();
-          if (isTauriBackend) {
-            setStoreIsBuffering(false);
-            setIsTransitioning(false);
-          }
         }
       },
     );
@@ -672,39 +618,15 @@ export function AudioPlayer({
     );
     const unsubscribePlay = backendEntry.backend.subscribe("play", () => {
       sessionRef.current.handlePlayEvent();
-      if (isTauriBackend) {
-        if (!usePlayerStore.getState().playerState.isPlaying) {
-          backendPlaybackSyncRef.current = "play";
-          setPlayingState(true);
-        }
-      }
     });
     const unsubscribePause = backendEntry.backend.subscribe("pause", () => {
       // native-controller already handles playbackStateChanged → store update.
       // Sending a pause command back here would race with queue engine transitions.
-      if (isTauriBackend) {
-        if (usePlayerStore.getState().playerState.isPlaying) {
-          backendPlaybackSyncRef.current = "pause";
-          setPlayingState(false);
-        }
-      }
     });
     const unsubscribeEnded = backendEntry.backend.subscribe("ended", () => {
       const state = usePlayerStore.getState();
       const loopState = state.playerState.loopState;
       const songlist = state.songlist;
-
-      if (isTauriBackend && shouldRetryIncompleteTauriEnded(state)) {
-        logger.info(
-          `[TauriBackend:onEnded:INCOMPLETE] progress=${state.playerProgress.progress.toFixed(2)} | buffered=${state.playerProgress.bufferedProgress.toFixed(2)} | duration=${state.playerState.currentDuration}`,
-        );
-        setStoreIsBuffering(true);
-        const result = scheduleRetry(audio);
-        if (result.type === "offline" || result.type === "failed") {
-          setStoreIsBuffering(false);
-        }
-        return;
-      }
 
       const decision = getPlaybackEndedDecision({
         loopState,
@@ -748,13 +670,10 @@ export function AudioPlayer({
     handleNativeBackendError,
     onEnded,
     safePlay,
-    scheduleRetry,
     seekAudio,
     setStoreBufferedProgress,
     setStoreCurrentDuration,
     setStoreIsBuffering,
-    setIsTransitioning,
-    setPlayingState,
     setStoreProgress,
     songId,
   ]);
@@ -801,7 +720,7 @@ export function AudioPlayer({
       if (!audioSrc) return;
 
       logger.info(
-        `[PlayEffect] isPlaying=${isPlaying} | seekToStart=${seekToStart} | audio.paused=${audio.paused} | audio.ended=${audio.ended} | audio.currentTime=${audio.currentTime.toFixed(2)} | audio.readyState=${audio.readyState} | syncPlayHandled=${sessionRef.current.syncPlayHandled} | srcChanging=${sessionRef.current.sourceChanging} | src=${audio.src?.slice(-60)}`,
+        `[PlayEffect] isPlaying=${isPlaying} | seekToStart=${seekToStart} | audio.paused=${audio.paused} | audio.ended=${audio.ended} | audio.currentTime=${audio.currentTime.toFixed(2)} | audio.readyState=${audio.readyState} | syncPlayHandled=${sessionRef.current.syncPlayHandled} | srcChanging=${sessionRef.current.sourceChanging} | src=${redactMediaUrl(audio.src).slice(-60)}`,
       );
 
       try {
@@ -836,15 +755,6 @@ export function AudioPlayer({
             await resumeContext();
           }
 
-          if (backendRef.current?.kind === "tauri") {
-            if (consumeBackendPlaybackSync("play")) {
-              logger.info(
-                "[PlayEffect:SKIP] reason=tauriBackendStateSync | action=play",
-              );
-              return;
-            }
-          }
-
           if (sessionRef.current.consumeSyncPlayHandled()) {
             logger.info(
               "[PlayEffect:SKIP] reason=syncPlayHandledAlready | clearing flag",
@@ -863,15 +773,6 @@ export function AudioPlayer({
           safePlay(audio, "Song");
         } else {
           sessionRef.current.consumeSyncPlayHandled();
-
-          if (backendRef.current?.kind === "tauri") {
-            if (consumeBackendPlaybackSync("pause")) {
-              logger.info(
-                "[PlayEffect:SKIP] reason=tauriBackendStateSync | action=pause",
-              );
-              return;
-            }
-          }
 
           if (backendRef.current?.kind === "native") {
             logger.info(
@@ -894,7 +795,6 @@ export function AudioPlayer({
     audioSrc,
     isPlaying,
     isSong,
-    consumeBackendPlaybackSync,
     pauseAudio,
     resumeContext,
     safePlay,
@@ -911,40 +811,14 @@ export function AudioPlayer({
       if (!audio) return;
 
       if (isPlaying) {
-        if (
-          backendRef.current?.kind === "tauri" &&
-          consumeBackendPlaybackSync("play")
-        ) {
-          logger.info(
-            "[RadioEffect:SKIP] reason=tauriBackendStateSync | action=play",
-          );
-          return;
-        }
         loadAudio(audio);
         safePlay(audio, "Radio");
       } else {
-        if (
-          backendRef.current?.kind === "tauri" &&
-          consumeBackendPlaybackSync("pause")
-        ) {
-          logger.info(
-            "[RadioEffect:SKIP] reason=tauriBackendStateSync | action=pause",
-          );
-          return;
-        }
         pauseAudio(audio);
       }
     }
     if (isRadio) handleRadio();
-  }, [
-    audioRef,
-    consumeBackendPlaybackSync,
-    isPlaying,
-    isRadio,
-    loadAudio,
-    pauseAudio,
-    safePlay,
-  ]);
+  }, [audioRef, isPlaying, isRadio, loadAudio, pauseAudio, safePlay]);
 
   const handleLoadedMetadata = useCallback(
     (e: React.SyntheticEvent<HTMLAudioElement>) => {
@@ -1060,9 +934,7 @@ export function AudioPlayer({
           songlist,
         });
         const hasNext =
-          decision.type === "forward-ended"
-            ? decision.action === "playNext"
-            : false;
+          decision.type === "forward-ended" && decision.action !== "stop";
 
         logger.info(
           `[onEnded] loopState=${loopState} | hasNext=${hasNext} | songId=${songId} | currentTime=${e.currentTarget.currentTime.toFixed(2)} | duration=${e.currentTarget.duration?.toFixed(2)}`,
@@ -1093,19 +965,4 @@ export function AudioPlayer({
       preload="auto"
     />
   );
-}
-
-function shouldRetryIncompleteTauriEnded(
-  state: ReturnType<typeof usePlayerStore.getState>,
-) {
-  const progress = state.playerProgress.progress;
-  const bufferedProgress = state.playerProgress.bufferedProgress;
-  const duration = state.playerState.currentDuration;
-
-  if (!Number.isFinite(duration) || duration <= 0) return false;
-  if (duration - progress <= TAURI_INCOMPLETE_END_TOLERANCE_SECONDS) {
-    return false;
-  }
-
-  return bufferedProgress < duration - TAURI_INCOMPLETE_END_TOLERANCE_SECONDS;
 }

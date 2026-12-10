@@ -1,7 +1,9 @@
 import { clsx } from "clsx";
+import { motion } from "framer-motion";
 import { EllipsisVertical, Repeat, Shuffle } from "lucide-react";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
+import { CompanionPreviewBadge } from "@/app/components/companion/preview-badge";
 import { CachedImage } from "@/app/components/cover-image/cached-image";
 import { LikeButton } from "@/app/components/fullscreen/like-button";
 import RepeatOne from "@/app/components/icons/repeat-one";
@@ -22,6 +24,11 @@ import {
 } from "@/store/player.store";
 import { LoopState } from "@/types/playerContext";
 import { CurrentSongMenuOptions } from "./current-song-menu-options";
+import {
+  artworkLayoutTransition,
+  PageMetadata,
+  useFullscreenPageTransition,
+} from "./page-transition";
 
 export const QueueCurrentSong = memo(function QueueCurrentSong({
   onClick,
@@ -36,62 +43,93 @@ export const QueueCurrentSong = memo(function QueueCurrentSong({
   const displaySong = remoteProjection.song ?? currentSong;
   const { hoverBg10 } = useFullscreenContrast();
   const { open, setOpen, triggerProps } = useTouchMenuGuard();
+  const pageTransition = useFullscreenPageTransition();
 
   if (!displaySong) return null;
 
+  const alt = `${displaySong.title} - ${displaySong.artist}`;
+
   return (
-    <div className={clsx("pt-2 pb-0.5 px-2 rounded-lg")} onClick={onClick}>
+    <div className="rounded-lg px-2" onClick={onClick}>
       <div className="flex items-center gap-3">
-        <div className="w-12 h-12 rounded overflow-hidden shrink-0 bg-accent">
-          <CachedImage
-            coverArtId={displaySong.coverArt}
-            coverArtType="song"
-            albumId={displaySong.albumId}
-            className="w-12 h-12 object-cover"
-            alt={`${displaySong.title} - ${displaySong.artist}`}
-          />
-        </div>
-        <div className="flex flex-col min-w-0 flex-1">
-          <span className="font-semibold text-sm truncate">
-            {displaySong.title}
-          </span>
-          <span className="text-xs text-foreground/70 truncate">
-            {displaySong.artist}
-          </span>
-        </div>
-        <div
-          className="flex items-center gap-3 shrink-0"
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-          onTouchEnd={(e) => e.stopPropagation()}
-        >
-          <LikeButton className="shrink-0 size-8 rounded-full" />
-          <DropdownMenu open={open} onOpenChange={setOpen}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={clsx(
-                  "shrink-0 size-8 rounded-full",
-                  hoverBg10,
-                  triggerProps.className,
-                )}
-                onPointerDown={triggerProps.onPointerDown}
-                onPointerMove={triggerProps.onPointerMove}
-                onPointerUp={triggerProps.onPointerUp}
-                onPointerCancel={triggerProps.onPointerCancel}
-                onClick={triggerProps.onClick}
-                onContextMenu={triggerProps.onContextMenu}
-              >
-                <EllipsisVertical className="w-4 h-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <CurrentSongMenuOptions song={displaySong} />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        {pageTransition ? (
+          // The mobile player's cover, which moves here from the cover
+          // page's slot, at the iOS header's size.
+          <motion.div
+            layoutId={pageTransition.artworkLayoutId}
+            layoutDependency={pageTransition.artworkLayoutId}
+            transition={{
+              layout: artworkLayoutTransition(pageTransition.reduceMotion),
+            }}
+            className="relative size-16 shrink-0 overflow-hidden bg-accent"
+            style={{ borderRadius: 8 }}
+            data-fullscreen-artwork=""
+          >
+            <CachedImage
+              coverArtId={displaySong.coverArt}
+              coverArtType="song"
+              albumId={displaySong.albumId}
+              coverArtSize="700"
+              className="size-full object-cover"
+              alt={alt}
+            />
+            <CompanionPreviewBadge songId={displaySong.id} />
+          </motion.div>
+        ) : (
+          <div className="relative w-12 h-12 rounded overflow-hidden shrink-0 bg-accent">
+            <CachedImage
+              coverArtId={displaySong.coverArt}
+              coverArtType="song"
+              albumId={displaySong.albumId}
+              className="w-12 h-12 object-cover"
+              alt={alt}
+            />
+            <CompanionPreviewBadge songId={displaySong.id} />
+          </div>
+        )}
+        <PageMetadata className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex flex-col min-w-0 flex-1">
+            <span className="font-semibold text-sm truncate">
+              {displaySong.title}
+            </span>
+            <span className="text-xs text-foreground/70 truncate">
+              {displaySong.artist}
+            </span>
+          </div>
+          <div
+            className="flex items-center gap-3 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+          >
+            <LikeButton className="shrink-0 size-8 rounded-full" />
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={clsx(
+                    "shrink-0 size-8 rounded-full",
+                    hoverBg10,
+                    triggerProps.className,
+                  )}
+                  onPointerDown={triggerProps.onPointerDown}
+                  onPointerMove={triggerProps.onPointerMove}
+                  onPointerUp={triggerProps.onPointerUp}
+                  onPointerCancel={triggerProps.onPointerCancel}
+                  onClick={triggerProps.onClick}
+                  onContextMenu={triggerProps.onContextMenu}
+                >
+                  <EllipsisVertical className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <CurrentSongMenuOptions song={displaySong} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </PageMetadata>
       </div>
     </div>
   );

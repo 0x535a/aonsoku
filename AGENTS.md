@@ -1,1725 +1,334 @@
 # AGENTS.md
 
-This file provides guidance to coding agents when working with code in this
-repository.
+Guidance for coding agents in this repository. This file is the map and the
+rules; the detail lives in `docs/architecture/`. **Before changing an area,
+read its document in full** (see "Where the detail lives"): they record
+behavior that is easy to break and is not obvious from the code.
 
-## Project Overview
+## Project overview
 
-Aonsoku is a multi-runtime music streaming client for Navidrome/Subsonic
-servers. Its displayed product name is SZ Music; bundle IDs, database paths, package names,
-and protocol identifiers remain stable for upgrades. It targets the web, Electron
-and Tauri desktop, native Android (Kotlin +
-Jetpack Compose), and a native SwiftUI app for iOS 16 and later. It supports synchronized
-lyrics, radio streaming, Discord RPC, offline library/cache features, and
-cross-device coordination with remote control and handoff.
+Aonsoku is a music streaming client for Navidrome/Subsonic servers with
+synchronized lyrics, radio, Discord RPC, offline library and downloads, and
+cross-device remote control and handoff. It ships as:
 
-## Architecture Change Hygiene
+| Runtime | Where | Stack |
+|---|---|---|
+| Web | `src/` | React SPA (Vite, Zustand, TanStack Query, Dexie) |
+| Electron desktop | `electron/` + `src/` renderer | Main process owns network, data, libmpv audio |
+| Android | `android/` | Kotlin, Jetpack Compose, Material 3 Expressive (no WebView, no Capacitor) |
+| iOS / iPadOS 16+ | `ios/Aonsoku` + `ios/AonsokuKit` | UIKit shell and player, SwiftUI pages, over the AonsokuKit Swift package |
+| macOS 15 | `ios/Aonsoku` (`AonsokuMac` target) | AppKit app, windows, menus and player; SwiftUI main-window shell; shares the iOS SwiftUI pages with an iPad-like layout |
 
-When changing the architecture, runtime support, data flow, build commands, or
-major module ownership, update `AGENTS.md` in the same change. In particular,
-keep these sections current when adding or removing platforms, native capabilities,
-background services, state stores, sync paths, or test/build commands.
+A shared TypeScript **unified core** (`packages/core`) runs inside QuickJS on
+Android and Apple, and is imported directly by Web and Electron.
 
-## Commands
+## Repository map
+
+- `src/` — shared React app (Web and Electron renderer). `app/components`,
+  `app/pages`, `app/tables`, `app/observers` (root observers mounted in
+  `App.tsx`), `store/` (Zustand; player store in `store/player/`), `queries/`,
+  `service/`, `api/`, `native/` (facades over native bridges), `player/`
+  (playback backends, queue controllers), `coordination/`, `routes/`,
+  `i18n/locales/` (the only source of translations for Web and Android).
+- `electron/` — `main/native/{bridge,data,audio,coordination,preferences,debug}`,
+  `main/native/media-protocol.ts`, `preload/`, `renderer/native-debug/`.
+- `packages/` — `core` (Effect contracts, domains, QuickJS entries),
+  `core-protocol` (Effect RPC framed transport), `rpc-codegen` (Swift/Kotlin
+  clients and vectors), `audio-contract`.
+- `native/` — `sdk-swift` (SwiftPM, QuickJS host, `EffectRpcSDK`),
+  `sdk-kotlin` (Gradle `:sdk-kotlin`, JNI QuickJS), `quickjs-ng` (fetched,
+  pinned v0.18.0), `fixtures/core-contract-vectors.json`.
+- `android/` — `:core` (namespace `github.realtvop.aonsoku.plugins`,
+  long-lived services), `:app` (namespace `github.realtvop.aonsoku`, Compose UI),
+  plus `:sdk-kotlin` from `native/`.
+- `ios/` — `Aonsoku.xcodeproj` (targets `Aonsoku`, `AonsokuMac` and the
+  iOS `AonsokuWidget` extension), `Aonsoku/` (app sources: `iOS/` the UIKit
+  shell and player, `Mac/` the AppKit player, windows and menus with the
+  SwiftUI main-window shell, `Shared/` their platform-neutral
+  models, `Features/` and `DesignSystem/` the shared SwiftUI pages;
+  `Features/Companion/` the Companion screens), `AonsokuWidget/` and `AonsokuWidgetShared/` (widget sources and
+  what the app and widget share), `AonsokuKit/` (services,
+  stores, `Platform/` seams), `AonsokuCoreDeviceTests.xcodeproj`,
+  `native-locales/` (native Apple strings).
+- `coordination-server/` (Rust) and `coordination-worker/` (Cloudflare
+  Durable Object, Node 22) — two interchangeable coordination servers.
+- `companion-server/` — optional Bun + Hono sidecar (discovery, workflows,
+  library file manager, plugin admin); its own `bun.lock`, outside the pnpm
+  workspace. `plugins/` holds the bundled plugins (yt-dlp, `_template`).
+- `capacitor-plugins/capacitor-native/` — shared TypeScript bridge type
+  definitions only; no Capacitor runtime ships.
+- `docs/` — architecture documents (below), plus
+  `android-native-services.md`, `android-native-parity.md`,
+  `ios-native-app.md`, `native-audio-libmpv.md`,
+  `unified-core-effect-rpc-spec.md`.
+
+## Where the detail lives
+
+| When you touch… | Read first |
+|---|---|
+| Build, test, packaging or CI commands | `docs/architecture/commands.md` |
+| `packages/core*`, `rpc-codegen`, `native/sdk-*`, any `CoreRuntimeBridge` host adapter, queue/lyrics/session/library/offline/playback/coordination domains | `docs/architecture/unified-core.md` |
+| `src/` (state, routing, keep-alive outlet, sync, favorites, layout, full player), `electron/main` data/bridge/media protocol | `docs/architecture/web-electron.md` |
+| Playback backends, queue controllers, Electron libmpv audio and its CI, system media sessions, buffering UI | `docs/architecture/playback.md` |
+| `android/` | `docs/architecture/android.md`, `docs/android-native-services.md`, `docs/android-native-parity.md` |
+| iOS/iPadOS screens, navigation shell, tab bar/sidebar, player presentation, lyrics UI | `docs/architecture/apple-ui.md` |
+| `AonsokuMac` target, `ios/Aonsoku/Mac/`, Mac storage, Electron→Mac migration, sleep/wake | `docs/architecture/apple-mac.md` |
+| `ios/AonsokuKit` services (network, Tailscale, AudioService, library, lifecycle, `Platform/`, CarPlay, Siri, lock-screen artwork) | `docs/architecture/apple-services.md` |
+| Coordination servers, remote control, handoff | `docs/architecture/coordination.md` |
+| Companion server (Discovery, Workflows, Managed Services, Library Manager, plugins, admin API) and its clients | `docs/architecture/companion-server.md` |
+
+## Everyday commands
+
+Toolchain: Node 22.18+, pnpm 10, JDK 21 (Gradle 9 wrapper), Xcode, Rust for
+the coordination server. Install from the repository root with
+`pnpm install --frozen-lockfile --ignore-scripts`. Full list, device tests and
+native-audio packaging: `docs/architecture/commands.md`.
 
 ```bash
-# Development
-pnpm run dev              # Web app dev server
-pnpm run electron:dev     # Electron desktop dev
-pnpm run tauri:dev        # Tauri desktop dev
+pnpm run dev                         # Web dev server
+pnpm run electron:dev                # Electron dev
+pnpm run build                       # Web production build (tsc + vite)
+pnpm run electron:build              # Electron renderer/main/preload build
+pnpm run lint                        # Biome check (pre-commit runs this)
+pnpm run lint:fix                    # Biome auto-fix
+pnpm run test:unit                   # Vitest
+pnpm exec vitest run packages/core/src packages/rpc-codegen/src/codegen.test.ts
+pnpm --filter @aonsoku/core exec tsc --noEmit
 
-# Build
-pnpm run build            # Production web build (tsc + vite)
-pnpm run electron:build   # Electron renderer/main/preload build
-pnpm run tauri:build      # Tauri desktop build
-pnpm run make             # Create Electron distributable packages
-
-# Lint & Format (Biome)
-pnpm run lint             # Check only
-pnpm run i18n:check       # All 18 renderer catalogs and source keys
-pnpm run lint:fix         # Auto-fix lint issues
-pnpm run lint:format      # Format files
-
-# Tests
-pnpm run test:unit        # Vitest unit tests
-pnpm run test             # Cypress component tests
-
-# Coordination server
-cd coordination-server && cargo fmt --all
-cd coordination-server && cargo clippy --all-targets -- -D warnings
-cd coordination-server && cargo test
-cd coordination-server && cargo run --bin aonsoku-coordination-server
-
-# Cloudflare coordination server (Node.js >= 22)
-pnpm --filter @aonsoku/coordination-worker dev
-pnpm --filter @aonsoku/coordination-worker check
-pnpm --filter @aonsoku/coordination-worker test
-pnpm --filter @aonsoku/coordination-worker build # Deployment dry-run, no account needed
-pnpm --filter @aonsoku/coordination-worker build:ci # Workers Builds dry-run; preserves dashboard runtime vars
-pnpm --filter @aonsoku/coordination-worker deploy:ci # Workers Builds deployment; preserves dashboard runtime vars
-pnpm coordination:deploy # Guided login/configuration/key creation/deployment; reuses saved choices
-pnpm --filter @aonsoku/coordination-worker test:deploy # Deployment wizard regression tests
-pnpm --filter @aonsoku/coordination-worker deploy:raw # Direct Wrangler deployment for operators/CI
-
-# Android native app (Gradle 9 wrapper, JDK 21; no Node/pnpm step required).
-# The build reads package.json (version), src/i18n/locales and public/fonts
-# straight from the repository.
-cd android && ./gradlew :core:compileDebugKotlin     # Native services module
-cd android && ./gradlew :core:testDebugUnitTest      # Service unit tests
-cd android && ./gradlew :app:testDebugUnitTest       # App unit tests + JVM smoke tests (Robolectric)
-cd android && ./gradlew :app:testDebugUnitTest --tests '*AppSmokeTest*' \
-  -PsmokeScreenshots=/tmp/aonsoku-shots [-PsmokeTheme=dark]  # Save a PNG of every screen the smoke tests visit
-cd android && ./gradlew :app:assembleDebug           # Debug APK
-node scripts/android/generate-theme-palettes.mjs     # Regenerate ThemePalettes.kt from src/themes.css
-
-# Android release signing
-# Local release builds read aonsokuRelease* from ~/.gradle/gradle.properties.
-# Nightly/tag release workflows restore the same keystore from GitHub Secrets.
-cd android && ./gradlew assembleRelease
-
-# Native iOS AonsokuKit. Selects the first available iPhone Simulator;
-# Executes the pinned swift-perception macros with -skipMacroValidation,
-# matching the iOS archive step and avoiding interactive CI trust prompts.
-# override with IOS_SIMULATOR_ID=<uuid>. Fails when no simulator is available,
-# when no XCTest executes, or when any test fails. The optional result path
-# must not already exist.
-./scripts/test-ios-native.sh
-IOS_TEST_RESULT_BUNDLE=/tmp/AonsokuNativeTests.xcresult ./scripts/test-ios-native.sh
-
-# iOS SwiftUI app
-bash scripts/build-ios-tailscale.sh # Once before Xcode/SPM; Go 1.27.1, cached device + Simulator runtime
+# Apple: generate the core bundle before swift test and before first opening
+# Xcode; the Aonsoku/AonsokuMac schemes rebuild it before every Xcode build
+pnpm --filter @aonsoku/core run build:core
+bash scripts/fetch-quickjs-ng.sh     # automatic in Xcode schemes, scripts, Gradle
+bash scripts/build-ios-tailscale.sh  # once, before Xcode/SPM resolution
+cd ios/AonsokuKit && swift test      # AonsokuKit on the macOS host
+./scripts/test-ios-native.sh         # AonsokuKit on an iPhone Simulator
 xcodebuild -project ios/Aonsoku.xcodeproj -scheme Aonsoku \
   -destination 'generic/platform=iOS Simulator' build
-node scripts/check-ios-strings.mjs # Every translation key the app uses exists
-bash scripts/test-ios-queue-scroll.sh # Queue/history snap geometry and animation curve (macOS, no Simulator)
-bash scripts/test-ios-lyrics-motion.sh # Synced lyrics layout, springs and interlude maths vs AMLL values (macOS, no Simulator)
-bash scripts/test-ios-lyrics-layout.sh # UIKit/SwiftUI unlimited lyric wrapping regression checks (booted iPhone Simulator; IOS_SIMULATOR_ID optional)
+xcodebuild -project ios/Aonsoku.xcodeproj -scheme AonsokuMac \
+  -destination 'platform=macOS' -skipMacroValidation CODE_SIGNING_ALLOWED=NO build
+node scripts/check-ios-strings.mjs   # every used translation key exists
 
-# Electron desktop native audio
-pnpm native-audio:build   # Build the Node-API libmpv addon
-pnpm native-audio:prepare # Copy addon/runtime libs into resources/native-audio
-pnpm native-audio:smoke   # Load libmpv and play a generated WAV fixture
-pnpm native-audio:smoke:packaged # Smoke test resources/native-audio layout
-pnpm native-audio:verify-package # Check Forge/resource/native-audio packaging
-pnpm native-audio:verify-package:strict # Fail if native runtime files are missing
-pnpm native-audio:verify-package:linux # Strict verify + ldd/readelf runtime linkage check (Linux host)
-# Linux local/release paths also run the packaged smoke check:
-# build:linux / make / publish run run-packaged-smoke.mjs --only linux,
-# which is a no-op on macOS/Windows. On a Linux host targeting Linux,
-# verify-libmpv-package.mjs additionally runs ldd/readelf deep checks
-# (no `not found` deps, $ORIGIN rpath on every bundled .so, addon's
-# libmpv resolves from the $ORIGIN bundle).
-node scripts/native-audio/linux-runtime-linkage.mjs --platform linux # Standalone Linux runtime linkage check
-pnpm native-audio:check-glibc-baseline   # Verify Linux glibc baseline consistency across forge config, docs, and CI
+# Android (from android/)
+./gradlew :core:testDebugUnitTest :app:testDebugUnitTest :sdk-kotlin:testDebugUnitTest
+./gradlew :app:assembleDebug
 
-# CI helpers used by .github/actions/setup-native-audio
-node scripts/native-audio/ci/fetch-libmpv-windows.mjs --arch x64|arm64
-node scripts/native-audio/ci/collect-runtime-darwin.mjs --root <libmpv.dylib> --staging <dir> --addon <addon.node>
+# Contract codegen after editing packages/core/src/contract.ts
+node --experimental-transform-types packages/rpc-codegen/src/cli.ts \
+  --contract packages/core/src/contract.ts --group-by-prefix \
+  --kotlin-package github.realtvop.aonsoku.sdk.generated \
+  --swift-out native/sdk-swift/Sources/AonsokuCoreGenerated \
+  --kotlin-out native/sdk-kotlin/src/main/java/github/realtvop/aonsoku/sdk/generated \
+  --vectors-out native/fixtures/core-contract-vectors.json
+
+# Coordination
+(cd coordination-server && cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test)
+pnpm --filter @aonsoku/coordination-worker check
+pnpm --filter @aonsoku/coordination-worker test
+
+# Companion server (Bun)
+(cd companion-server && bun install --frozen-lockfile && bun test && bunx tsc --noEmit)
 ```
 
-## Architecture
+## Architecture in brief
 
-### Multi-Target Build
+### Unified core
 
-- **Web**: Vite (`vite.config.ts`) builds `src/` as a standard SPA.
-- **Electron**: `electron.vite.config.ts` builds `electron/main`,
-  `electron/preload`, and the renderer, which reuses `src/`. A second,
-  Electron-only renderer entry `electron/renderer/native-debug/index.html`
-  builds the native player debug window (see Multi-Stack Native Playback); it
-  is not part of the shared `src/` SPA, so web/Capacitor builds never bundle
-  it. `tailwind.config.js` scans `electron/renderer/**` for its utility
-  classes, and `tsconfig.electron-renderer.json` type-checks it.
-- **Tauri**: reuses the Vite renderer; `src-tauri/` owns native audio, media
-  controls, disk audio caching and the isolated macOS Swift/Core ML artwork host.
-  Detect Electron APIs with `hasElectronBridge()`, since `isDesktop()` includes
-  Tauri. Account reset stops Tauri audio, clears system media state and native audio/
-  artwork caches before mounting another session. `src/player/playback/tauri-backend.ts`
-  keeps the shared web queue while
-  Rust owns audio playback. Tauri skips Web service worker registration.
-- **Android (native)**: `android/` is a standalone Gradle project (Kotlin DSL,
-  version catalog in `android/gradle/libs.versions.toml`, AGP 9 with built-in
-  Kotlin) with two modules. It does not use Capacitor, a WebView, or the web
-  bundle. See "Android Native App" below.
-  - `android/core` (`:core`, namespace `github.realtvop.aonsoku.plugins`) holds
-    the long-lived native services: authentication, preferences, library/Room,
-    playback, downloads, scrobbling, and the coordination socket runtime.
-  - `android/app` (`:app`, namespace `github.realtvop.aonsoku`) is the Jetpack
-    Compose / Material 3 Expressive UI.
-- **Native iOS**: `ios/Aonsoku.xcodeproj` builds the iOS 16+ SwiftUI app and
-  links the local `ios/AonsokuKit` Swift package. The app does not load the
-  shared `src/` SPA or Capacitor. SwiftUI owns presentation; `AonsokuKit` owns
-  networking, persistence, playback, sync, downloads, coordination, settings,
-  and observable stores. See `docs/ios-native-app.md`.
-  Startup restores local settings and the session before the first SwiftUI
-  frame, opening Home directly for signed-in users or Login otherwise,
-  without a separate in-app splash screen. Home shows theme-colored featured
-  card and album-shelf skeletons for individual missing Home sections. Home
-  restores an account/server-scoped `home.snapshot.v1` preference before its
-  first frame, seeds missing results from the local library, then refreshes
-  sections independently online. Failed refreshes retain cached results and
-  offline launches retain the saved carousel/order. Only the carousel keeps a
-  24-hour selection: it samples up to ten albums through a local SQL random
-  query, contacting the server only when local metadata is unavailable. Manual
-  refresh rerolls it locally, including offline. All other sections, including
-  Explore and pinned items, display each successful server refresh immediately;
-  cached pin metadata is shown before its server refresh. Other refreshes do not
-  extend carousel expiry. Untimed snapshots/local seeds are adopted and persisted
-  without an initial reroll. Erasing account data removes the Home snapshot too.
-  `ios/Aonsoku/Compatibility` owns shared fallbacks for older-system materials,
-  buttons, haptics and scroll observation. On iOS 16/17, scroll observation uses
-  the existing UIScrollView's KVO and pan targets without replacing its delegate;
-  frame sampling uses CADisplayLink before iOS 18 and UIUpdateLink thereafter.
-  iOS 16 Home pages its featured carousel with native page tabs; shelves retain
-  ordinary horizontal scrolling before the iOS 17 aligned-scroll APIs.
-  Screens keep native interaction but follow the web's visual language:
-  every theme paints the `src/themes.css` palette (pages on
-  `--background-foreground`), and bundled Poppins sets headings only.
-  Playlist and artist pages share the web image header (`DetailHeader`).
-  Header text is white in dark mode and black in light mode, whatever the
-  cover. The cover band keeps at most 40% saturation and stays at most 30%
-  lightness in dark mode and at least 60% in light mode, so that text stays
-  clear on it.
-  Album pages retain the cover-average color band over the theme page and native
-  information layout: a 200pt cover on phones (220pt on iPad), system title,
-  regular 20pt tinted artist links, and genre/year badges. Artist and genre
-  navigation use plain buttons without disclosure arrows. The shared capsule
-  Liquid Glass playback row and its Shuffle/Favorite actions stay below.
-  ThemeColor tokens resolve through environment-reading foreground/fill/background
-  modifiers on all systems; custom ShapeStyle conformance is limited to iOS 17+.
-  Keep new screens on the `ThemeColor`, `displayFont` and `ThemedForm`
-  tokens rather than system grays and fonts.
-  Album and playlist tracks use native plain `List` rows so `SongRow`'s
-  leading swipe actions can queue a song next or last. Shared song rows show
-  theme-colored separators aligned with their titles and full-width lines at
-  each song list's start and end; album headers,
-  disc labels, loading states and recommendations hide their separators.
-  On iOS 26, `MainTabView` uses the system tab bar, a fixed search-role tab and the
-  native bottom accessory for a layout-only `PlayerAccessorySlot`. Search stays separate from the
-  other tabs; minimization and transitions are system-owned. `SearchView`
-  owns its text/query state and native `searchable` field, using the system's
-  default placement and activation behavior. On iOS 26 the system owns the
-  search-role tab, bottom accessory and tab-bar minimization. Earlier systems
-  use classic tabs on phones and NavigationSplitView on iPad, with a layout-only
-  mini-player inset inside each navigation stack. Only the selected stack
-  publishes its compact artwork destination; the presentation host and single
-  artwork remain shared. Search uses the older system's native field placement.
-  Typing debounces and submitting
-  searches immediately. Keep `searchable` scoped to `SearchView` so other
-  tabs do not gain a search field. iPad keeps the adaptable sidebar.
-  `NowPlayingPresentation` keeps the full-screen player in the same view
-  tree as the tabs. One persistent container owns `MiniPlayer`,
-  `NowPlayingView`, their shared background and the sole `PlayerArtwork`.
-  Full-screen pages and pinned queue headers share one solid background rule:
-  the cover's RMS average color blended at the configured intensity over the
-  active light/dark theme background. `NowPlayingBackground` blends these
-  colors into one opaque fill shared by the surface and pinned headers;
-  controls and lyrics use the same luminance cutoff (0.43) as Web to choose
-  light or dark foregrounds. Landscape (including a square viewport) uses
-  the two-column player on both iPhone and iPad; portrait uses compact pages.
-  The full-screen background and page content (including opaque pinned headers)
-  composite together before fading toward the glass during dismissal, so headers
-  cannot remain as solid rectangles over a translucent player surface. The shared
-  artwork stays outside that fade group.
-  The queue hides system scroll-edge effects and uses a top/bottom
-  marquee-style edge fade gradient mask; its width matches the playback
-  scrubber, extending to the bottom page actions when compact Queue hides
-  playback controls. Palette changes animate
-  the fill without inserting or removing color layers.
-  The system accessory reserves space and reports native geometry only.
-  A scoped UIKit marker hides the immediate host of the public
-  `UITabAccessory.contentView`, leaving tab bar layout/minimization intact.
-  A passive `UIUpdateLink` samples the accessory's presentation-layer frame
-  during native minimization. The mini player, sole cover and glass follow
-  that frame; compact controls interpolate with its width instead of
-  switching layouts immediately or starting a separate animation.
-  The presentation container owns the sole Liquid Glass surface; its frame
-  and corners animate together with the player into the final pill, so no
-  stationary accessory glass remains underneath during a transition.
-  Interactive expansion/collapse changes only its Y offset at
-  the full viewport width. Downward pans start anywhere on the surface
-  except the progress/volume slider touch targets; horizontal pans do not
-  dismiss it. Lyrics scroll back to their top before dismissal; the queue
-  keeps its own history/upcoming scroll gestures, except that its current-track
-  row can start dismissal while settled at the top anchor.
-  Full-screen progress and volume use the app target's pinned
-  `realtvop/slidercontrol` Swift package (`SliderControlView`). Progress uses
-  `.progressLabels`, with elapsed/remaining labels and the quality badge in
-  its independently sized center slot, and seeks on release. Volume uses
-  `.volumeIcons`, including inertia and elastic limits, with coalesced store
-  updates and an exact trailing value.
-  `PlayerPresentationState` owns the interactive dismissal offset, while
-  `Router.isNowPlayingPresented` remains the presentation authority.
-  `MainTabView` retains that one state and passes it to the presentation host
-  and explicitly into the native bottom accessory. The system accessory's
-  separate hosting tree must not rely on environment injection from inside
-  the presentation modifier.
-  The presentation host captures the expanded artwork frame and clipping
-  viewport before animating its rendered expansion state. Layout/scroll
-  probes do not inherit the host animation or retarget those endpoints in
-  flight. Interrupted transitions invalidate older completion callbacks.
-  A queue cover that is already offscreen stays hidden throughout collapse
-  and reappears only in its settled mini slot.
-  While the finger is down, artwork keeps its expanded size and moves only
-  with the container. Only a committed release retargets it to the mini player.
-  A stationary full-viewport UIKit probe resolves the screen/window corner
-  radius through iOS 26's public concentric corner APIs. Earlier systems grow
-  the mask from 0 to 32pt during dismissal. iOS 16 observes an animatable progress
-  endpoint for transition completion, retaining revision checks when interrupted;
-  iOS 17+ retains native withAnimation completion callbacks. Rounded viewports
-  keep that radius throughout the Y slide; square viewports grow from 0 to
-  32pt over the first 96pt of downward movement. After release into a
-  committed dismissal, one animatable surface mask morphs into the pill's
-  bounds while the cover retargets its mini slot; a canceled drag restores
-  the whole expanded container. The same mask encloses background, controls
-  and artwork throughout, without recreating the image reader.
-  The same host renders one persistent `PlayerArtwork` at large resolution.
-  The main player and lyrics header contain only `PlayerArtworkSlot` layout
-  markers; the queue uses `QueueHeaderTrackingReader` for its native row.
-  The compact cover destination is derived directly from
-  the stationary native accessory. Keep its last valid frame while native
-  accessory hosts are recycled, so a closing player cannot lose its target.
-  Only the artwork shares geometry between layouts. Full and compact
-  controls have independent layouts anchored at the container's top;
-  the background fades with downward movement and becomes transparent in
-  the pill. Cover transitions use the container's zero-bounce timing.
-  The markers drive the image's position, size, corner radius and shadow,
-  including paused scaling and interactive collapse; never add separate
-  current-track images to them.
-  Full-screen layouts share one compact transport/slider layout
-  (`TransportControls(scale: 0.85)` with
-  6pt vertical transport padding). Compact Queue hides progress, transport and
-  volume, matching Web; landscape retains them and song metadata in the cover
-  column. Orientation uses the full viewport before safe-area padding. On compact layouts,
-  `PlayerContentLayout` positions the cover/lyrics metadata and both persistent artwork
-  markers above those controls. The metadata layout slots stay mounted.
-  Leaving the cover page moves its title/actions upward toward the compact
-  header, scales them to 0.85 and fades them out; returning reveals them
-  from 64pt below. Compact lyrics/queue metadata crossfades in place between
-  those pages and moves downward only when returning to the cover page.
-  Entering a panel from the cover delays its compact metadata by 160ms.
-  Lyrics, queue rows and section headers float up 24pt after a 140ms delay,
-  with a 380ms zero-bounce spring and fade; outgoing content fades downward
-  over 180ms. Queue effects apply to row/header rendering, leaving the List,
-  native current-song marker and viewport stationary. The content viewport
-  clips these effects above the fixed playback controls.
-  Page buttons animate their selection appearance while staying bottom-aligned.
-  The footer uses its intrinsic height directly, so cover metadata grows upward
-  without a measured-height feedback pass shifting the buttons during page changes.
-  `PlayerPresentationState.panel`
-  is the single page selection and derives the artwork destination synchronously.
-  Lyrics/queue panels mount before their first switch; lyrics preserve scrolling
-  and hidden lyrics stop their playback-following task. Hidden content loses
-  hit testing and accessibility immediately. Reduce Motion uses short linear
-  fades without content movement and a short linear artwork transition.
-  `PlayerPageReveal` explicitly interpolates render progress, and its content
-  descendants do not inherit an animation transaction. Never animate page
-  selection, native List layout/scroll resets or artwork markers through a
-  global transaction.
-  Manually scrolling down through synced or plain lyrics collapses progress,
-  transport and volume and expands the lyrics viewport; bottom page actions
-  remain available, matching Web. Lyrics selection has its own bottom action
-  opening the native settings sheet. Known unavailable/disabled lyrics disable
-  the lyrics page button, while selection remains available. Scrolling back
-  or tapping lyrics restores the controls, as do changing panels,
-  songs or fullscreen presentation. Playback-following scrolls and viewport
-  resize callbacks do not toggle the footer. The footer stays mounted to retain
-  slider state, with hit testing and accessibility disabled while collapsed.
-  Collapsed sliders also stop excluding touches from the player dismiss pan.
-  Synced lyrics port the web player's Apple Music Like Lyrics (AMLL 0.2.0) layout
-  and motion, kept native. `LyricsMotion.swift` is pure Swift (no UIKit/SwiftUI,
-  checked on a Mac by `scripts/test-ios-lyrics-motion.sh` against values from
-  AMLL's own spring): per-line damped springs (position mass 0.9/damping 15/
-  stiffness 90, scale 2/25/100), the active line's top aligned to 35% of the
-  viewport, a stagger of 0.05s per line growing by 1/1.05, blur of distance+1
-  (+2 above) times 0.8, original opacity 0.85/0.2 and line scale 1/0.97, and the
-  intro dots (only where AMLL shows them: a first line starting 4s+ in).
-  `SyncedLyricsView.swift` draws the lines in the real scroll view, one
-  `@Perceptible` `LyricLineMotion` per line, with `LyricsMotionController`
-  feeding the engine the playback clock every frame through `ViewUpdateLink`.
-  Following moves the scroll offset in one step and each line springs from where
-  it was (its offset is shifted by the same amount), so hand-browsing keeps
-  native scrolling, rubber banding and the dismiss pan. Browsing holds the layout
-  still for 5s after the finger lifts and turns blur off until 0.5s after; the
-  next line change then resumes following. Each line is romanization above the
-  original above the translation; only the original brightens, grows from 0.862
-  to full size (`1.16em` is `8vw` ≈ 36pt on a 390pt phone, translations and
-  romanization `.5em` at 30% opacity). Original text retains semibold in both
-  states so emphasis cannot change wrapping. `LyricsText.swift` measures and
-  renders each layer with the same unlimited, word-wrapping UILabel at an
-  explicit content width. Complete text heights determine row height before
-  transforms; no animated geometry or hidden measuring copy feeds layout back
-  into the motion engine. All layers expand to as many lines as needed.
-  A tap or a clock jump over 0.5s seeks (quick spring, no stagger); Reduce Motion
-  uses quick springs, no blur or scaling.
-  The compact queue is one native `List` matching the progress bar width and
-  extending to the bottom page actions: history, a current-track metadata
-  row with an artwork layout marker, then the upcoming section with pinned
-  mode/title controls. Cover/lyrics metadata stays mounted but is invisible,
-  noninteractive and accessibility-hidden while the queue owns that row, so
-  native scrolling also starts on its buttons. The sole
-  artwork follows the marker's native scroll frame via a passive `UIUpdateLink`
-  during dragging and deceleration; no second current-track image is created.
-  A persistent animatable rectangular mask clips queue artwork to its viewport
-  vertically, while spanning the full player width so the cover's shadow can
-  extend into the page margins. It expands to the full surface on other pages;
-  never conditionally replace
-  the artwork's mask or let a scrolling cover paint over transport controls.
-  Every queue entry, including reopening fullscreen with Queue selected,
-  positions the current track at the top. The mounted queue registers a
-  preparation callback that resets its offset before selection and supplies
-  the artwork's top-row destination synchronously, before List layout catches
-  up. It also keeps sampling its marker while hidden.
-  `QueueHeaderTrackingReader` observes the existing pan without replacing its
-  delegate and retains native rubber banding, row moves and swipe deletion.
-  Slow/settled releases within 44pt snap to the current/upcoming boundary.
-  Moving more than 44pt into history instead settles with the entire current
-  row below the viewport; measured leading space makes this possible even
-  for short histories. A panel-owned `UIUpdateLink` drives the offset with a
-  380ms cubic ease-in/out, keeping artwork and metadata in step even when
-  the row is recycled. New touches or leaving Queue cancel the animation;
-  Reduce Motion settles immediately. Fully hidden rows leave history free
-  to scroll normally. `QueueScrollAnchors` owns the measured destinations.
-  Snap/mode-button selection feedback uses the shared `haptic` modifier and
-  respects the playback haptics setting. Queue list pans stay within the list,
-  except downward pans starting on the current-track row while it is settled
-  at its top anchor. That row cancels the List pan and dismisses the player;
-  other rows continue to browse history. The grabber also dismisses the player.
-- Android Home restores its account/server-scoped `home.snapshot.v1` from
-  `HomeCache` (native preferences), seeds missing results from Room, then
-  refreshes each section independently online. Missing sections use individual
-  placeholders; failed refreshes keep prior content. Sign-out clears the
-  snapshot; offline launches keep the saved carousel and section order.
-  Only the carousel retains its selection for 24 hours. It samples up to ten
-  albums from Room with a random query, using the server only when local
-  metadata is unavailable. Pull-to-refresh rerolls locally, including offline.
-  Every other section, including Explore and pinned metadata, publishes each
-  successful server refresh immediately. Carousel reads do not extend its
-  timestamp; untimed snapshots and initial Room selections are persisted.
-- Android `LibraryService`
-  (`github.realtvop.aonsoku.plugins.data.LibraryService`) is application
-  scoped and owns Room queries, metadata sync, lyrics, and the image cache. It
-  exposes typed Kotlin paging/filter/search and `StateFlow`/`SharedFlow` sync
-  notifications. UI code calls `LibraryService.getInstance(context)` (or
-  `AppServices.library`) directly.
-- `PlaybackService` implements the typed Android `AudioService` contract in
-  `audio/AudioService.kt`. Its `StateFlow` playback/queue snapshots and
-  independent `SharedFlow` event stream are available from
-  `PlaybackService.LocalBinder.getAudioService()`; player, MediaSession,
-  foreground-service, audio-route, and system-volume resources remain owned by
-  `PlaybackService`. It also maps ExoPlayer errors to `AudioEvent.Error`,
-  publishes coordination snapshots on playback/queue changes, and forwards
-  system-media commands issued during remote projection to the coordination
-  port.
-- Android queue resolution by song/album/playlist ID, queue edits, handoff
-  preparation/rollback, and sleep timers are `AudioService` commands executed
-  by `PlaybackService`. Queue commands resolve local songs through
-  `LibraryService`, preserve the existing context/user/shuffle/history order,
-  and return `AudioCommandResult` errors for missing local data or failed
-  handoffs. Playback persistence and scrobble buffering are also owned by
-  `PlaybackService`.
-- Android offline audio is owned by the application-scoped
-  `audio/AudioCacheService` (`AppServices.audioCache`), not by
-  `PlaybackService`: the files in the audio cache directories, their index
-  (rows of type `audio` in the Room `cacheMeta` table, carrying the source
-  `explicit`, `smart`, or `lru` and the smart-download triggers), and the one
-  download queue (four at a time; what plays now before the user's downloads
-  before smart downloads; a song is never fetched twice at once). It publishes
-  `cached` and `downloads` as `StateFlow`s plus `AudioCacheEvent`s. A request
-  for a song that is already kept fetches nothing and only changes the owner
-  when it outranks what the file was kept for. The user's downloads are
-  written to `pending-downloads.json` until they succeed and run again on
-  `resume()` after a passing failure; `AudioUnavailableException` (the server
-  refused, or sent a Subsonic error document instead of audio) drops them.
-  Files without an index row (the Capacitor app kept its index in the
-  WebView) are adopted as explicit downloads, the one kind that is never
-  removed automatically. `NativeDownloadManager` is only the transfer of one
-  song into the cache (an OkHttp call, cancelled together with its
-  coroutine). `PlaybackService` asks for an `lru` copy of what it
-  streams and touches the cached file it plays; it has no download state of
-  its own.
-- Android authentication and Subsonic HTTP access are owned by the
-  application-scoped `bridge/AuthenticationService`. It owns the encrypted
-  credential store, login/fallback probing, server discovery, and typed
-  requests. `LibraryService`, `PlaybackService`, download/source resolution,
-  and native scrobbling use the same authentication service.
-- Android preferences are owned by the application-scoped
-  `preferences/PreferencesService`, which wraps `NativePreferencesStore` and
-  preserves the `pref.` keys, queue-state key, play-history codec, and existing
-  serialization. It exposes a shared change flow.
-- Android `AppServices` is the application-scoped service graph for
-  authentication, preferences, library, the audio cache, and the audio and
-  coordination ports.
-  `PlaybackService` registers its `AudioService` when created and unregisters
-  only itself on destruction; `coordination/CoordinationRuntime` (application
-  scoped, `CoordinationRuntime.getInstance(context)`) registers the
-  `CoordinationService` port and owns the WebSocket lifecycle. Remote
-  commands, native snapshots, projection, handoff preparation, fencing, and
-  rollback use these ports. The runtime publishes socket state as a
-  `StateFlow` and forwards unconsumed envelopes, tracked command acks, and
-  reconnect requests as `CoordinationRuntimeEvent`s; `session_superseded` is
-  forwarded too, after the runtime has paused local playback. The native app
-  drives it from `data/coordination/CoordinationManager`.
-- Service boundaries and binding/lifecycle rules are documented in
-  `docs/android-native-services.md`.
-  Android sign-out awaits playback clearing, invalidates scrobble submissions,
-  drops pending scrobbles and listening history, and clears remembered song
-  metadata before credentials can change.
-  Sign-out also removes selected lyrics bodies and their per-song choice,
-  disabled and offset metadata, in addition to ordinary lyrics caches.
-  Artwork requests carry a publication generation; clearing the image cache
-  invalidates old downloads before serializing file/index publication. Sign-out
-  also resets application-owned artwork tasks, including queued requests.
-- The iOS app owns long-lived native services through
-  `AonsokuKit.AppServices`. `NetworkService.shared` is the ordinary HTTP
-  request boundary, exposed as `AppServices.network`. Its injectable `HTTPClient`
-  values serve authentication, Subsonic APIs/scrobbling, image downloads,
-  external lyrics and coordination HTTP. Request profiles preserve the existing
-  standard, Subsonic and artwork session policies. Transport selection belongs
-  here, rather than in views or individual API clients. AVPlayer, background
-  downloads and coordination WebSockets retain their dedicated lifecycles.
-  Embedded Tailscale is available only on iOS 18.1 and later; the host app
-  retains iOS 16 support. `scripts/build-ios-tailscale.sh` pins the official
-  `tailscale/libtailscale` C runtime and builds the ignored `CTailscale`
-  XCFramework for device arm64 and Simulator arm64/x86_64. Prepare it before
-  Xcode/SPM resolution; the iOS CI workflow installs Go and caches this artifact.
-  `AppServices.tailscale` exposes the iOS 18.1+ actor. Login and server settings
-  offer its web authentication and optional user-supplied auth key. Authentication
-  uses the system Safari controller and observes node status; auth keys are not
-  persisted. Node state lives in protected, backup-excluded Application Support.
-  Disabling Tailscale retains this identity; forgetting it removes local keys.
-  Tailscale identity is separate from the Subsonic account. Enabled routing sends
-  tailnet IPs, .ts.net names, discovered peers and explicitly configured hosts
-  through authenticated SOCKS sessions; public targets keep their normal route.
-  Accept Subnet Routes defaults on and persists independently of the enabled
-  switch, including migration from older configuration. It applies the runtime's
-  `RouteAll` preference and matches IPv4/IPv6 destinations against peers'
-  control-plane-selected `PrimaryRoutes`. Default routes are excluded; this
-  does not select an exit node. Route metadata is not persisted: foreground
-  startup, request preparation and a node-owned five-second monitor refresh it,
-  including after settings is closed. Disabling acceptance excludes subnet
-  prefixes without changing direct tailnet or explicit-host selection.
-  In subnet mode, private IPv4/IPv6 targets require Tailscale even before the
-  first route map arrives. `ensureReady(for:)` gates requests on a running node,
-  an approved target prefix (for literal subnet IPs), and a verified loopback
-  proxy. Same-host waits coalesce with independent cancellation and a 20-second
-  readiness deadline; absent routes fail explicitly without direct fallback.
-  Public requests stay direct. Audio, downloads and WebSockets use the same
-  destination gate, including cached HTTP sessions and cold-launch playback.
-  Proxy sessions disable failover for matching hosts. Foreground validation
-  recreates a reclaimed loopback listener while keeping node state.
-  Tailnet audio uses `StreamingResourceLoader` over a proxied foreground
-  URLSession, including Range probes and seeking; the AVPlayer item retains
-  the loader until disposal. Native downloads to tailnet hosts use foreground
-  sessions with persisted request descriptors, including active transfers, so
-  a relaunch can retry them. They cannot continue while the app process is
-  suspended. Ordinary downloads retain their background URLSession. Download
-  bookkeeping uses manager-wide task identities because IDs can collide across
-  sessions. Tailnet coordination sockets prepare their proxy configuration
-  asynchronously and retain the existing main-thread lifecycle/delegates.
-  Library sync wraps HTTP failures with the endpoint name and underlying
-  localized error, excluding authenticated request URLs/query parameters.
-  Storage settings shows that detail and allows a manual retry; the account
-  summary shows sync independently of server reachability. Opening the avatar
-  sheet performs an authenticated ping through the normal request boundary;
-  only success shows Server Reachable. It never infers server/Tailscale health
-  from the system network path. Account/address changes invalidate the result,
-  and late or canceled checks cannot publish a status for another session.
-  Canceled HTTP requests follow sync's
-  cancellation path rather than becoming a network failure.
-  Sync publishes a cancellable Waiting for Server Connection phase before its
-  first HTTP request. Progress retains the concrete genres/playlists/favorites/
-  artists/albums/songs operation rather than only the tier label. Playlist
-  detail progress starts at 0/total and advances after each item; transport,
-  authentication and server-unavailable failures abort promptly instead of
-  being swallowed across every playlist. Sync-scoped network diagnostics log
-  endpoint, actual direct/Tailscale route, elapsed time and error domain/code,
-  excluding authenticated URLs and queries; no automatic timeout retries occur.
-  The readiness deadline expires independently of a still-pending probe. Literal
-  tailnet IPs also require a known peer map entry before proxy dispatch, avoiding
-  tsnet's system-dial fallback for an unknown peer during startup.
-  Ordinary signed Subsonic HTTP requests use `ServerURLFallback` to retry the
-  other configured address once on connection failures (and read-only requests
-  on timeouts or HTTP 502/503/504). Read attempts with a backup use a 10-second
-  primary timeout. Login/address-edit probes keep testing their exact address.
-  Cancellation and authentication failures do not switch servers; potentially
-  executed writes are not replayed. Successful switches update Keychain, the
-  saved account and SessionStore without changing library ownership. New stream
-  resolutions read current credentials without a 30-second address cache.
-  Fallback wraps per-address transport selection: both the active and alternate
-  URL independently pass through Tailscale readiness. A pre-dispatch connection
-  readiness failure may try the configured alternate, but must never retry the
-  same private URL directly. Exact-address login/edit probes bypass fallback.
-  Sync observes preparation within each actual HTTP attempt, restoring its
-  current operation/progress afterward; it does not pre-gate an obsolete primary
-  URL before fallback can select the active or alternate address. SessionStore
-  retains both active-URL notifications and generation-checked server probes.
-  Library selections on the phone, CarPlay and remote commands use
-  `AudioService.playSelection` / `NativeQueueEngine.setPlaybackQueue`.
-  `sourceSongs` retains the complete original selection independently of
-  `contextSongs`, which starts at the requested song (or rotates the whole
-  selection for repeat-all). Shuffle/repeat rebuild from that source;
-  repeat-all appends the rendered cycle without resetting previous-track
-  history or reshuffling the cycle boundary. Persistence saves optional
-  `sourceSongs`, falling back to original/context songs for older states;
-  handoff snapshots retain their prepared playback queue and adopt it as
-  the source when the wire format has no complete source. The low-level
-  `setContextQueue` still accepts already prepared queues. Queue selection
-  uses occurrence indices, and skipped user entries remain navigable through
-  Previous. Reselecting the current single song resumes without replacing
-  its source or manual queue. Web fullscreen uses occurrence keys and carries
-  tier indices through play/reorder/remove in both ordinary and virtual lists.
-  `AudioService` owns a long-lived `AVQueuePlayer`,
-  the queue, downloads, scrobbling, playback persistence, system media
-  controls, direct-stream background caching, and staged
-  `PlaybackRecoveryController` seek/reload fallback.
-  Library queue entries use account-scoped `LibraryMediaReference` identities
-  encoded as `aonsoku-media://stream?id=...`, with optional transcoding/stream
-  parameters. `QueueSong` normalizes old authenticated Subsonic stream URLs at
-  construction, dictionary import and Codable restoration, keeping credentials
-  and temporary transport/proxy URLs out of queue persistence and snapshots.
-  `NativeSourceResolver` prefers usable local audio, then builds authenticated
-  requests from the active credentials only when resolving the source. External
-  audio URLs retain their original addresses. PlayerStore builds library queue
-  entries without first generating authenticated URLs; account/server ownership
-  remains governed by AppModel's existing library identity boundary.
-  Recovery attempts have their own progress deadline, so a resumed stream
-  with no further stall notifications still reaches reload. Pausing cancels
-  pending and in-flight recovery through an attempt revision. The service keeps
-  the intended resume position across a pause even while a replacement item
-  is unready. Resuming a stream with lost buffers, a failed item or a lost seek
-  position enters reload recovery immediately instead of waiting for a new
-  stall notification. Reload keeps
-  the saved position and waits for the replacement item's `readyToPlay`
-  status before seeking with a completion handler. Failed items retry, and
-  never-ready items remain bounded by the recovery attempt's progress deadline;
-  late readiness cannot resume a canceled or expired attempt. Initial and
-  queue loads with a saved start time use the same readiness gate.
-  Native player controls and artwork reflect playback intent: automatic loads
-  and recovery keep the pause action and expanded artwork, while the playback
-  clock stays stopped during buffering. Paused loads remain paused, and a pause
-  during a pending initial seek prevents its completion from starting playback.
-  Both player sizes show a buffering indicator after 800ms without replacing
-  the pause action.
-  `PlaybackSettings.estimateContentLength` defaults to true and can be disabled
-  in native Playback settings. Authentication stream URLs, queued/restored
-  Subsonic URLs, recovery loads and downloads read the persisted setting for
-  each new request; existing transfers are not restarted by a setting change.
-  Buffer-range mismatches normally recover at the current position instead
-  of seeking to zero.
-  Once queued playback has consumed both a positive server-reported duration
-  and the end of all loaded ranges (which must reach that reported duration),
-  a buffer mismatch, empty-buffer stall or failed ending finishes through the
-  normal queue/repeat/sleep path without seek/reload retries. Buffered audio
-  beyond the reported duration continues playing; unknown durations, missing
-  ranges and mid-track stalls retain recovery. A pending recovery also checks
-  this tail condition before seeking or reloading, and finishing cancels it.
-  Cache resolution skips empty files and files rejected by playback. Failed,
-  truncated or repeatedly stalled local items fall back through source
-  resolution instead of reloading the same cache; one cache repair download
-  is allowed per song/load. Completed replacements clear the rejection.
-  Known positive library durations detect truncated local items with a
-  rounding/container tolerance; zero/unknown durations do not imply damage.
-  Downloads reject empty payloads and text/JSON/XML error responses before
-  publishing cache files. Arbitrary local files are not deleted by recovery.
-  Empty buffers and completed cache downloads do not
-  imply end of track. The empty-buffer queue fallback requires a position
-  within one second of a known duration. It resolves and enqueues
-  the next deterministic `NativeQueueEngine` song one item ahead, then adopts
-  that buffered `AVPlayerItem` without recreating the player; repeat-one,
-  shuffled wrap, end-of-track sleep and unresolved sources fall back to the
-  normal item-loading path. Adding songs to the queue while none is active,
-  locally or through
-  the remote `add_to_queue_next`/`add_to_queue_last` commands, starts a queue
-  from them and loads the first song paused, so the coordination snapshot
-  exists at once and playback begins only on a later play. SwiftUI reads
-  `@Perceptible` stores created by `AppModel` through Perception, which
-  backports property-level observation to iOS 16. View bodies and escaping
-  reader, row and presentation builders use `WithPerceptionTracking`; views
-  do not locate services through a bridge or open the database directly.
-- `LibraryService` is the public iOS library boundary for native UI. It owns
-  GRDB repository access, metadata sync/scheduling, typed library queries, and
-  cover/avatar caching through `AppServices.library`; native UI must not open
-  `DatabaseManager` or construct repository types directly.
-  User avatars load through `ArtworkProvider`: decoded memory first, then a
-  sufficiently sized, decodable file in the shared image cache, then an
-  authenticated avatar download. Existing files with unknown sizes are reusable.
-- `AppModel` persists an iOS library-owner identity (primary server URL plus
-  username). Sign-out resets observable account stores while retaining
-  same-account offline data; activating a different account first clears
-  server metadata, playback/history state, downloads, artwork, pins, and
-  lyrics selections plus the old coordination registration so the singleton
-  service graph cannot leak prior-account content. Sign-in never erases another
-  account's library without the user confirming: `AppModel` holds a
-  `pendingAccountSwitch` request (stored under
-  `session.pending-account-switch.v1`, so it survives a relaunch) until the
-  user erases or keeps the library or cancels. Changing the primary server
-  in Settings goes through this same decision before the library is reused;
-  matching credentials do not prove two servers are identical. Server identity
-  preserves the URL scheme and user-name case. Restarting the same account resumes its
-  preserved coordination registration after sign-out.
-- `AppLifecycleService` is the App/Scene lifecycle boundary shared by the iOS
-  host and `AppServices`. It starts/restores audio once, flushes playback state
-  on background/termination, validates coordination with a foreground ping and
-  capped fresh-ticket reconnect requests, and routes background URLSession
-  relaunch callbacks to the audio download manager. WebSockets use a normal
-  URLSession because iOS background sessions are reserved for transfer tasks;
-  downloads use `github.realtvop.aonsoku.audio.downloads` and survive relaunch.
-  `NativeDownloadManager` limits track transfers to 2 by default, configurable
-  as 1/2/4/8 in Storage settings. Waiting request descriptors are persisted
-  under `audio.downloadQueue.v1` without credentials; launch/session reconnect
-  restores them after enumerating existing transfers, before filling free slots.
-  Increasing the limit fills slots immediately; decreasing it lets running
-  transfers finish before admitting more. Completion, failure and cancellation
-  all advance the same queue, including explicit, smart and cache-repair downloads.
-  The Swift package owns `AonsokuKitTests`, which exercises queue and
-  shuffle behavior, staged playback recovery and persistence, source/cache and
-  download behavior, scrobbling, handoff and coordination contracts, auth and
-  HTTP behavior, preferences, event contracts, typed library queries/sync,
-  lifecycle transitions, the `AppServices` graph, stores, and legacy payload
-  compatibility. The tests use injectable AVPlayer, URLSession, time,
-  file-system, database, and
-  lifecycle boundaries and do not require real network access. The test script
-  parses its `.xcresult` and requires a non-zero executed test count;
-  `build-ios.yml` preserves that result bundle before packaging, and the tag
-  release workflow calls it to attach the unsigned native iOS IPA.
-- Platform/runtime detection is centralized in `src/utils/capabilities.ts`,
-  with lower-level helpers in `src/utils/desktop.ts` and
-  `src/utils/platform.ts`.
+- One framed Effect RPC connection: **channel 0** carries app calls into the
+  core, **channel 1** carries core calls out to host ports (HTTP, downloads,
+  WebSocket, secure storage, SQL, and opt-in file system, audio player, system
+  media, lifecycle, upload).
+- Domains served by the production QuickJS entry: Queue, Lyrics, Session,
+  Subsonic, Library, Sync, Coordination, Offline, Playback, Companion.
+  `SessionScope` owns one closeable scope per admitted account; closing it
+  interrupts that account's work and erasure clears its data. The Companion
+  connection belongs to the device, not to an account scope.
+- Hosts: Apple (`AppServices.shared`, GRDB, Keychain, URLSession, AVPlayer) and
+  Android (`AppServices`, SupportSQLite, Keystore, OkHttp, ExoPlayer) each open a
+  core-owned `unified-core.sqlite` under an exclusive runtime lease.
+- Web and Electron import browser-safe entry points directly
+  (`lyrics-shared`, `subsonic-shared`, `coordination-shared`, `queue`,
+  `playback-shared`, `offline-media`); storage and network stay in platform
+  adapters.
+- Generated bindings: Swift `AonsokuCoreGenerated`, Kotlin
+  `github.realtvop.aonsoku.sdk.generated`. Never hand-edit generated files;
+  rerun codegen and the vector tests.
 
-### iOS lock-screen artwork
+### Who owns what, per runtime
 
-AonsokuKit Audio/LockScreenArtwork*.swift owns iOS 26 immersive static/animated artwork, DAV2 FP16/P8/P6 model downloads, resource policy and the leased video cache. Earlier systems retain normal artwork. ArtworkPreferences exposes SwiftUI model/video management; original-quality image publications must not be overwritten by thumbnails. AudioService remains the only system media owner. Run `node scripts/ios/test-lock-screen-artwork.mjs`, `node scripts/ios/test-dynamic-cover-interface.mjs`, `node scripts/check-ios-strings.mjs` and `bash scripts/test-ios-native.sh`. Model downloads are opt-in through `AONSOKU_TEST_MODEL_DOWNLOAD=1`.
+- **Web**: Zustand for client state, TanStack Query (`src/queries`) for server
+  data, Dexie (`src/store/library-db.ts`) for the library; metadata sync runs
+  in a Comlink worker (`src/service/cache/sync.worker.ts`), falling back to the
+  main thread. Playback via `HTMLAudioElement` (`web-backend.ts`).
+- **Electron**: the renderer only calls facades in `src/native/`. The main
+  process owns credentials and Subsonic HTTP (`native/bridge`), sync and
+  library/covers (`native/data`), preferences (`native/preferences`, via
+  `src/store/native-storage.ts`), coordination (`native/coordination`), libmpv
+  playback, scrobbling and system media (`native/audio`), and resolves
+  `aonsoku-media://` URLs with credentials (`media-protocol.ts`).
+  When native playback is active the main process is the source of truth for
+  the restored queue and position.
+- **Android**: `AppGraph` (manual DI) wraps `AppServices` from `:core`.
+  Session, library, sync, Home, lyrics, offline, queue and song playback go
+  through the core bridge; `PlaybackService` owns ExoPlayer, the Media3
+  session, notification and radio; Room keeps lyrics, image and legacy cache
+  metadata. There is no native Subsonic client; signed media URLs are built
+  host-side.
+- **iOS / macOS**: `AonsokuKit.AppServices` owns services; `AppModel` creates
+  `@Perceptible` stores that SwiftUI pages and the Mac's SwiftUI shell read
+  and the UIKit/AppKit shell, windows and players observe through
+  `observe {}`. Core song playback goes through
+  the Queue/Playback RPCs with an `AudioService`-backed executor; radio stays
+  native. Metadata sync is `LibrarySyncStore` over the core's `Sync.run`.
+  The core is mandatory: there is no native Subsonic client or `core == nil`
+  fallback; signed media URLs are built host-side.
 
-### State Management
+### Coordination
 
-Two complementary systems:
+Rust server and Cloudflare Worker implement the same `/v1/*` HTTP and
+version-1 WebSocket protocol (separate databases; switching requires
+re-registration). Clients: Web `src/coordination/wsClient.ts`; Electron
+native coordination in main; Android `CoordinationManager`; Apple
+`CoordinationStore`, all over the core's Coordination RPCs on native.
+Platform names: `capacitor-ios` (iOS), `macos` (Mac), `electron`.
 
-- **Zustand** (`src/store/`) — client state with `immer`, `persist`,
-  `devtools`, and `subscribeWithSelector` middleware. The player store is now
-  modularized under `src/store/player/`; `src/store/player.store.ts` is mainly
-  a compatibility export surface.
-- **TanStack React Query** (`src/queries/`) — server/native data reads,
-  caching, and invalidation. Query client configuration lives in
-  `src/lib/queryClient.ts` with refetch-on-window-focus disabled.
+### Playback stacks
 
-Web/Electron Home queries use `useCachedHomeQuery` to restore per-section
-`home.snapshot.v1` entries from IndexedDB, keyed by primary server and username.
-Only the carousel keeps its selection for 24 hours; manual refresh/expiry
-samples up to ten local albums (also offline), falling back to the server when
-no owned metadata exists. The Web sync worker and main-thread fallback tag T2
-album rows with `libraryOwner` in the same transaction as replacing the table;
-reservoir sampling excludes foreign and unowned rows. Auth changes cancel an
-in-flight worker sync. Electron records the album snapshot's owner at sync and
-returns it through optional `PaginatedResult.libraryOwner`; its local random
-query uses Fisher-Yates shuffling. Configured primary/fallback addresses share
-the same account scope. Legacy unowned metadata needs a successful sync before
-local sampling, while existing Home snapshots remain reusable.
-Every other Home section, including Explore and pinned items, publishes a
-successful network response immediately, before its snapshot write completes.
-Explicit Web/Electron login and logout set a durable account-reset marker and
-reload the renderer after flushing native preference writes. Before importing
-stores, workers or the router, bootstrap removes the old resource databases,
-media CacheStorage, pins, history, queue and per-song lyrics choices; device
-appearance/playback preferences survive. Other open tabs reload on the marker.
-Failed cleanup retains the marker and prevents mounting the new account.
-Electron also clears native library/artwork/audio/queue/history before explicit
-login or logout, fencing old sync, image and audio download completions.
-Changing the primary server uses the same reset boundary on Web/Electron and
-Android, including coordination registration; fallback-only edits retain the
-declared account. Android waits for canceled metadata sync to finish before
-deleting its old library and restarts services after a successful address edit.
-Failures retain cached content, missing scoped data uses placeholders/empty
-offline results, and only carousel timestamps govern the 24-hour retention.
+`PlaybackBackend` (`src/player/playback/types.ts`) abstracts Web Audio,
+Electron libmpv (`electron/main/native/audio/`), Android (core + ExoPlayer)
+and Apple (core + `AudioService`). Queue control: `web-controller` /
+`native-controller` in `src/player/queue-controller/`. Runtime detection:
+`src/utils/capabilities.ts`.
 
+## Rules that must not be broken
 
-Persistent browser-side library/cache data uses Dexie in `src/store/library-db.ts`
-and IndexedDB helpers in `src/store/idb.ts`. Offline-capable UI paths generally
-go through `src/lib/offlineQueryClient.ts`, which tries IDB/native data before
-network when an offline function is available.
+### Cross-platform
 
-Playback state restore is owned by the runtime that owns playback. In the
-shared TypeScript app, when the native playback backend is active
-(`shouldUseNativePlaybackBackend()`, Electron with the desktop native-audio
-bridge), the native layer is the single source of
-truth for the restored queue and progress:
-`src/store/player/persistence.ts` skips the renderer-side IDB songlist rehydrate
-so `syncFromNative()` (`src/player/queue-controller/native-controller.ts`) sees an
-empty renderer songlist, takes the cold-start branch, sets
-`nativeDrivenTransition`, and the `AudioSrcChange` effect in
-`src/app/components/player/audio.tsx` skips re-issuing `load()`. The Electron
-main process restores position itself in
-`electron/main/native/audio/service.ts` `#restorePlaybackState()` (persisted via
-`playback-state.json`). libmpv receives restored/handoff progress through the
-per-file `loadfile` start option, because its asynchronous load command returns
-before the new source can accept a seek. Desktop writes are coordinated asynchronously outside
-the playback-command FIFO: full-state changes use a 500ms debounce, progress
-uses a 5s/meaningful-change throttle, and the store serializes atomic temporary
-file replacements so older writes cannot overwrite newer state. Clear cancels
-pending work before removing the file, while queue-transaction rollback and
-service/app shutdown flush the latest snapshot; persistence failures remain
-isolated from playback. The desktop singleton defers restore until
-`setupDesktopNativeAudioIpc()` installs its stream/download/artwork resolvers
-and calls the service's idempotent `ready()` lifecycle, so a restored uncached
-`aonsoku-media://stream` source is translated before libmpv loads it. The
-web/Electron-fallback path still rehydrates the songlist from IDB and drives
-`load()` + `pendingResumePosition` from the renderer. Native iOS restores its
-queue, paused state and progress directly in `AonsokuKit.AudioService`; the
-SwiftUI `PlayerStore` observes that authoritative snapshot.
+- **Feature parity across playback stacks.** A playback, queue or playback-action
+  change updates `web-backend.ts`/`native-backend.ts`,
+  `web-controller.ts`/`native-controller.ts`, `playback-actions.ts`, and the
+  Android `PlayerController`/`AudioService` and iOS `PlayerStore`/`AudioService`
+  equivalents. New features go into `PlaybackBackend` and are implemented or
+  degraded on every backend; capability gaps degrade visibly, never silently.
+- Remote-control, handoff, lyrics timing, scrobbling or queue-semantics
+  changes are checked against local playback, remote projection and native
+  coordination together.
+- Queue replacement confirmation protects remaining user-queued songs only,
+  and lives in the shared player actions before dispatch
+  (`src/store/player/queue-actions.ts`); remote receivers never ask again.
+- Account data is scoped by primary server URL + username. Changing the
+  primary address or account goes through the erase/keep decision; fallback-only
+  edits keep the account scope.
+- Credentials, signed stream URLs and authenticated cover URLs never reach
+  renderer code, persisted queues, coordination snapshots, logs or system
+  media surfaces.
+- Favorite Songs is the virtual playlist `__aonsoku_favorites__` on every
+  client, played with a null source ID.
+- Companion previews are queue songs whose IDs are `companion-preview:<path>`
+  (`packages/core/src/companion/preview-song.ts`); the Companion token is
+  added only when a player or cover loader loads them. They are never
+  scrobbled, written to history, cached or sent to another device: a device
+  whose queue holds one withdraws its coordination snapshot.
 
-### Sync Architecture
+### Web and Electron
 
-Metadata/library sync is runtime-specific:
+- Use `ROUTES` constants, never hardcoded paths. Pages are cached by
+  `KeepAliveOutlet`; inside a cached subtree, do not read the live location
+  (`useLocation`, `useSearchParams`, `useMatch`), and add always-remount routes
+  to its `exclude`.
+- New Electron renderer persistence goes through
+  `src/store/native-storage.ts`, not `localStorage`.
+- The Electron `setSystemVolume` controls only libmpv volume, never the OS
+  volume. The renderer's Web Media Session is disabled whenever native
+  playback owns the system media session.
 
-- **Web**: `src/service/cache/sync-worker-adapter.ts` creates
-  `src/service/cache/sync.worker.ts` and communicates with it via Comlink.
-  The worker owns its own Dexie instance, receives auth via
-  `initAuth`/`updateAuth`, and bridges sync state/query invalidation back to
-  the main thread.
-- **Worker fallback**: if Web Workers are unavailable, sync falls back to
-  `src/service/cache/metadata-sync.ts` on the main thread.
-- **Electron**: sync uses
-  `src/native/data/native-sync-adapter.ts` and the runtime's
-  `AonsokuNativeData` implementation. Electron implements the bridge in
-  `electron/main/native/data/`; it does not fall back to the browser
-  Worker/IndexedDB sync path.
-- **Android (native)**: the Compose app drives `LibraryService` (Room +
-  `SyncEngine`) directly; no TypeScript is involved.
-- **Native iOS**: `AonsokuKit.LibraryService` owns GRDB-backed queries and
-  `SyncEngine`/`SyncScheduler`; `LibrarySyncStore` exposes sync state to
-  SwiftUI and is the sole foreground scheduling owner, so `AppModel` disables
-  `SyncScheduler`'s raw foreground timer while preserving its system
-  background-refresh handling. It does not use the TypeScript adapter or
-  IndexedDB.
+### Apple
 
-### Data Flow
+- Run `build:core` before `swift test` of `AonsokuSwiftSDK` or `AonsokuKit`
+  and before first opening the Xcode project. The `Aonsoku` and `AonsokuMac`
+  scheme pre-actions then rebuild the bundle (`scripts/build-core-bundle.sh`)
+  before every Xcode build.
+- The iOS shell and player are UIKit in `ios/Aonsoku/iOS/` (iOS only). On the
+  Mac (`ios/Aonsoku/Mac/`, Mac only) the player, lifecycle, windows and menus
+  are AppKit, and the main window's shell (sidebar, section stacks) is
+  SwiftUI hosted under the AppKit player, its toolbar the window's native one
+  bridged from SwiftUI. Both players sit over
+  platform-neutral models in `Shared/` that never import UIKit or AppKit. Pages are SwiftUI, shared by
+  both targets and hosted with `hostedPage`; a page goes native only for a
+  SwiftUI defect it cannot work around. See `docs/apple-uikit-appkit-rewrite.md`.
+- `Compatibility/`, `DesignSystem/`, `Features/`, `Resources/` and `Shared/`
+  are shared by both targets. An iOS-only file there needs a Mac
+  `membershipExceptions` entry in `project.pbxproj` (and a same-named Mac
+  counterpart if shared code uses it).
+- SwiftUI pages never branch on platform; close API gaps with the
+  `app`-prefixed modifiers in `Compatibility/`. Links in pages go through the
+  router (`AppNavigationLink`), never `NavigationLink`. Use `ThemeColor`,
+  `displayFont` and `ThemedForm` tokens (`.theme(_:)` colors in UIKit/AppKit),
+  not system grays or fonts.
+- Write `#available(iOS 26, macOS 26, *)` for iOS 26 APIs. Never use
+  `@available(iOS 18.1, *)` to mean "Tailscale can run": use
+  `TailscaleSupport.isAvailable` (always false on macOS).
+- In AonsokuKit, UIKit/AppKit/MediaPlayer/BackgroundTasks/CTailscale and
+  `os(...)` conditions belong only in `Platform/` (and UIKit-only `Debug/`);
+  `PlatformBoundaryTests` enforces this.
+- SwiftUI views read stores through `WithPerceptionTracking`, UIKit/AppKit
+  code through `observe {}`; neither opens the database or constructs
+  repositories (`LibraryService` is the boundary).
+- The Mac app never writes `~/Library/Application Support/Aonsoku` (the
+  Electron app's data) or `~/Documents`; `StorageLayout` is the only source of
+  paths. A Mac app is never "in the background": activation changes never go
+  to `didEnterBackground`.
+- Player page selection and artwork destinations come only from
+  `NowPlayingState` and animate through the player's own clock; there is a
+  single persistent current-track cover per window (`PlayerArtworkView`,
+  `MacPlayerArtworkView`), so never add another current-track image.
 
-```text
-Subsonic/Navidrome server
-  -> src/api/httpClient.ts / src/api/nativeHttpClient.ts
-  -> src/service/*.ts or src/native/* facades
-  -> src/queries/*.ts and src/lib/offlineQueryClient.ts
-  -> React components
-```
+### Android
 
-For native runtimes, album/song search and list queries may read through
-`AonsokuNativeData` instead of directly calling Subsonic services. When changing
-library data behavior, check the online service path, IDB/offline path, and
-native data facade.
+- Strings come from `src/i18n/locales` via `t("key")`/`plural(...)`; never
+  hardcode user-facing text.
+- Refer to resources as `R.*` constants (R8 resource shrinking); keep exactly
+  one `versionCode`/`versionName` in `android/app/build.gradle.kts`.
+- Wrap suspending loads in `runSuspendCatching`, never `runCatching`.
+- Open pages with `AppNavigator.open(route)`, not `launchSingleTop`. Menus,
+  forms and confirmations are `Overlay` subtypes shown through
+  `LocalOverlays`, not page-local sheets.
+- Lazy list keys must be unique (index + id where songs can repeat).
+- Tests never reach the internet.
 
-Electron follows the same renderer/native ownership boundary as Capacitor:
+## Tests
 
-- Renderer code calls the shared native bridge, data, audio, and coordination
-  facades. It must not open Subsonic/coordination HTTP or WebSocket connections.
-- `electron/main/native/bridge/` owns credentials, login, server probing, and
-  generic Subsonic requests.
-- `electron/main/native/data/` owns metadata sync, persistent library queries,
-  lyrics metadata, and cover/avatar downloads. Its `syncAll` and
-  `syncIncremental` paths honor `includeCoverArt`, `coverArtConcurrency`, and
-  `useAlbumCoverForSongs`, downloading the required cover IDs into the main
-  process `CoverCache`. Display misses, renderer auto-cache, and native sync
-  share the data service's per-ID/size download coordinator: a larger in-flight
-  request satisfies smaller callers, while a larger request queued behind a
-  smaller one upgrades after rechecking the cache. Cover files are published
-  through unique temporary files and atomic renames under a final size guard;
-  delete/clear generations prevent stale downloads from restoring invalidated
-  entries. Each publication carries a stable content revision and emits
-  `coverCacheChanged`; the renderer mirrors that revision into its cache index
-  so mounted images refresh after native sync or a cache upgrade.
-- `electron/main/native/preferences/` owns Electron desktop preference
-  persistence exposed through `AonsokuNativePreferences`; renderer-side
-  Zustand/UI preference stores should use `src/store/native-storage.ts` instead
-  of adding new Electron renderer `localStorage` persistence.
-- `electron/main/native/coordination/` owns coordination HTTP, token/config
-  persistence, and the realtime WebSocket.
-  Desktop credentials, coordination tokens and renderer preferences are
-  persisted through `ProtectedValue` with Electron `safeStorage`. Legacy
-  plaintext values migrate on read. Without secure OS encryption (including
-  Linux `basic_text`), new secrets stay in memory for the current process.
-  Web/Electron sign-out disconnects coordination locally and erases its tokens
-  and history outbox before changing credentials. Android keeps registration
-  only for its recorded primary-server/user identity; missing or mismatched
-  ownership drops tokens before reconnecting.
-- `electron/main/native/media-protocol.ts` resolves renderer-facing
-  `aonsoku-media://` cover/avatar/stream identifiers and injects credentials in
-  the main process. Renderer code must not construct authenticated server URLs.
-  The image proxy (`getCoverArt`/`getAvatar`) is bounded by a main-process
-  `AsyncLimiter` (`electron/main/native/concurrency.ts`, concurrency 6), serves
-  disk-cached covers first via `DesktopNativeDataService.readCoverWithMeta`
-  (skipping the network when the cached copy is at least the requested size),
-  and delegates misses to the data service's shared cache download. Its 15s
-  stall timeout and renderer cancellation stop only that display request's
-  wait, not the shared cache work. `stream` stays on Node's default global
-  `fetch` (no body timeout, so buffered-playout backpressure never aborts it);
-  it is separated from the image flood because images/metadata no longer use
-  the default agent. Bridge `downloadBinary`/`performRequest` and the
-  media protocol's startup fallback go through a dedicated undici `Agent`
-  (`electron/main/native/bridge/http-agent.ts`, 16 connections per origin,
-  `headersTimeout`/`bodyTimeout` set) via `subsonicFetch`, so image and
-  metadata traffic shares one raised connection ceiling instead of saturating
-  Node's default low-limit global pool and starving IPC handlers.
+Keep tests only for stable contracts and invariants: RPC codegen and contract
+vectors, the duplex transport, boundary rules (`PlatformBoundaryTests`,
+`NativeServiceBoundaryTest`), credential handling, queue semantics, and pure
+parsers and math. Do not add tests for UI, stores, view models, service wiring
+or other code that changes often; those are checked by hand.
 
-### Native iOS CarPlay
+## Tooling
 
-CarPlaySceneDelegate registers the system CarPlay scene. AonsokuKit/CarPlay owns native GRDB browsing and templates; AudioService remains the single playback owner. Queue rows carry occurrence indices and revisions, selections have a 15-second deadline, and cancellation releases row completion immediately. Remote projection disables transport. Default signing uses CarPlay.entitlements; builds without the capability can set `AONSOKU_ENTITLEMENTS=Aonsoku/Resources/App.entitlements`. Run `bash scripts/test-ios-native.sh` for library, playback and template tests.
+- pnpm only. Workspace: root app, `packages/*`, `capacitor-plugins/*`,
+  `coordination-worker`.
+- Biome 2.0.6: double quotes, trailing commas, 80-column lines, no unused
+  vars/imports. Husky pre-commit runs `pnpm lint`.
+- TypeScript strict, alias `@/` → `src/`.
+- Android: AGP 9 with built-in Kotlin (do not apply
+  `org.jetbrains.kotlin.android`), Kotlin DSL, version catalog
+  `android/gradle/libs.versions.toml`, `compileSdk` 37, `minSdk` 24.
 
-### Cross-Device Coordination
+## Keeping documentation current
 
-Aonsoku includes a Rust coordination service in `coordination-server/` for
-device registration, presence, playback snapshots, remote control, history
-sync, and handoff. An alternative TypeScript Cloudflare deployment lives in
-`coordination-worker/`
-(workspace `@aonsoku/coordination-worker`). It implements the same `/v1/*` and
-version-1 WebSocket client protocol with one SQLite-backed Durable Object per
-account. WebSocket attachments preserve connection/control state through
-hibernation; SQLite owns history, snapshots, pending ACK routes and handoff
-transactions. Alarms handle deadlines and cleanup. It requires a stable secret
-and an operator-trusted exact HTTPS origin allowlist for Navidrome verification
-(all redirects rejected), rather than Rust's arbitrary-host DNS/IP-pinning
-policy. Rust and Workers have separate databases/credentials; switching URLs
-requires device registration, not automatic data migration. See
-`coordination-worker/README.md` for deployment and local Miniflare integration
-tests; `.github/workflows/coordination-worker.yml` checks this runtime on Node 22.
-The Deploy to Cloudflare button targets the generated `coordination-worker`
-branch, whose root contains only the self-contained Worker. This keeps the main
-app's root `.env.example` out of the button's secret scan. The branch is rebuilt
-by `.github/workflows/coordination-worker-branch.yml` whenever the Worker source
-changes. Full-repository Cloudflare Workers Builds remain available for GitHub
-forks that need the daily upstream-sync workflow. Their `build:ci` / `deploy:ci`
-commands use `coordination-worker/wrangler.ci.jsonc`, which declares the
-binding/migration config without runtime vars. Runtime settings/key are set in
-the dashboard and preserved by Wrangler `keep_vars`; ordinary Wrangler configs
-declare defaults that overwrite same-named dashboard vars.
-`coordination-worker/ONLINE-DEPLOY.md` documents both setup paths. The Worker
-keeps a local copy of the protocol types
-in `coordination-worker/src/protocol.ts` so its deployment has no dependency
-outside its source tree.
-`.github/workflows/coordination-upstream-sync.yml` optionally syncs direct forks
-daily via GitHub's merge-upstream API when repository variable
-`COORDINATION_AUTO_SYNC=true`; no force push or personal token is used.
+When a change alters architecture, runtime support, data flow, ownership,
+build/test commands, or a rule above, update the matching
+`docs/architecture/*.md` file in the same change, and this file only if the
+map, the routing table, the brief architecture or the rules change. Keep this
+file short: details belong in `docs/architecture/`.
 
-The client-side orchestration lives in `src/coordination/`
-with React state in `src/coordination/store.ts`.
+## Commit messages
 
-Player and fullscreen handoff UI subscribe through
-`CoordinationManager.subscribeHandoffEvents()`. These independent subscriptions
-survive observer reconnects and unsubscribe without replacing other UI handlers;
-do not stack and restore mutable completion callbacks in component effects.
-
-Mobile handoff restores context/user queues and previous user songs without
-reshuffling the transferred order. Candidate preparation suppresses snapshots;
-failure or disconnect restores the preceding local queue. Native commit events
-reach the UI after queue preparation completes. The compact mobile player owns
-the device drawer outside fullscreen, so home-page device links also work before
-local playback begins; fullscreen owns its own drawer while open.
-
-- Web uses the TypeScript WebSocket client (`src/coordination/wsClient.ts`).
-- Electron uses `src/native/coordination/facade.ts` and its native
-  coordination implementation. Native Android uses
-  `data/coordination/CoordinationManager` to drive the `:core`
-  `CoordinationRuntime` directly.
-- Native iOS uses `AonsokuKit.CoordinationService` and `CoordinationStore`
-  directly. The service owns HTTP, WebSocket reconnects, snapshots, remote
-  commands, and handoff transactions against `AudioService`.
-- Electron native playback coordination is executed by
-  `electron/main/native/coordination/playback.ts`: it publishes native queue
-  snapshots, executes and acknowledges remote commands, prepares full queues
-  paused before `target_ready`, relinquishes through the audio FIFO, and adopts
-  the committed session/generation. Coordination session state is persisted in
-  the main-process coordination store. Disconnect stops publication; shutdown
-  tears down coordination before the audio service. When native playback is
-  unavailable, Electron keeps native networking but the renderer observer owns
-  Web Audio playback orchestration. Native handoff completion is forwarded to
-  the facade for UI status, without executing playback again in the renderer.
-- The native facade retains its listeners across reconnects and retries fresh
-  WebSocket tickets with exponential backoff capped at 30 seconds, including
-  when the network is unavailable before the native socket can be opened.
-  Manual disconnect cancels retries.
-- The root app mounts `CoordinationObserver`, and player/fullscreen/lyrics
-  surfaces can project remote playback through
-  `src/app/components/remote-control/`.
-
-When changing playback controls, queue semantics, lyrics timing, scrobbling, or
-handoff behavior, check local playback, remote-control projection, and native
-coordination behavior together.
-
-Playback replacement follows deploy behavior on every runtime: selecting a new
-song, album or playlist replaces playback immediately, including when manually
-queued songs remain. No replacement confirmation dialog is presented. Current
-song/context resume, Play Next and Add to Queue retain their distinct semantics;
-remote actions read the controlled device's state without changing the local queue.
-
-### Routing
-
-React Router v6 uses hash routing (data router via `createHashRouter` in
-`src/routes/router.tsx`). Route constants live in
-`src/routes/routesList.ts`. Auth is enforced via loaders
-(`protectedLoader.ts`, `loginLoader.ts`) — always use named route constants from
-`ROUTES` rather than hardcoded strings.
-
-The base layout's page outlet (`src/app/layout/main.tsx`) uses
-`KeepAliveOutlet` (`src/app/layout/keep-alive-outlet.tsx`) instead of a plain
-`<Outlet />`. Previously-visited route subtrees are kept mounted but hidden
-(`display: none`) and toggled back to `display: contents` when revisited, so
-returning to a page (especially the pinned home page) instantly shows the
-already-loaded cover-art images and preserved component state instead of
-re-fetching/re-mounting. To keep cached pages correct while hidden, each cached
-subtree is re-wrapped in a frozen `UNSAFE_LocationContext.Provider` holding the
-location it had when last active; the per-route `RouteContext` (params/matches)
-is already embedded in the element returned by `useOutlet()`. Freezing only
-`LocationContext` is sufficient because no cached page subtree reads volatile
-global data-router state (`useMatches`/`useNavigation`/`useNavigationType` are
-only used outside the cached outlet, e.g. in the header). Scroll position is
-saved per cached route and restored on return; fresh pages scroll to the top
-(this replaces the old route-change `scrollPageToTop` effect in `main.tsx`).
-`KeepAliveOutlet` is configured with `exclude={["error"]}` and `pin={["home"]}`
-and an LRU cap; when adding new routes that must always remount, add their id to
-`exclude`, and avoid `useSearchParams`/`useLocation`/`useMatch` reading the live
-location from inside a cached subtree unless the freeze above is extended.
-
-### Component Patterns
-
-- Radix UI primitives + shadcn/ui copy-paste pattern (full ownership of
-  component code).
-- `src/app/components/` — reusable UI components.
-- `src/app/pages/` — route-level page components.
-- `src/app/tables/` — data table implementations.
-- Root observers live in `src/app/observers/` and are mounted in `App.tsx`.
-  They include theme/lang/media session, native auth/remote commands, Android
-  back button handling, metadata sync, coordination, network monitoring, and
-  smart downloads.
-
-### Native iOS AMLL lyrics
-
-SyncedLyricsView.swift and the pure Swift LyricsMotion.swift implement native AMLL-style line springs, following and browsing. LyricsText.swift measures and draws unlimited wrapping UILabel text at an explicit width; transforms must not feed back into line geometry. Keep original text semibold to preserve wrapping. Run `bash scripts/test-ios-lyrics-motion.sh` and, with an iPhone Simulator, `bash scripts/test-ios-lyrics-layout.sh`.
-
-### Styling
-
-Tailwind CSS uses CSS custom properties for layout dimensions
-(`--header-height`, `--sidebar-width`, `--player-height`, safe-area variables,
-etc.). Theme variables (HSL colors for dark/light) are in `src/themes.css`.
-Dark mode is class-based.
-
-### Web fullscreen artwork
-
-Fullscreen ImmersiveArtwork renders optional leased silent video with mirrored content-region edges, feathering and root-level CSS atmosphere. Hosts may install `window.aonsokuDynamicCover` using src/native/artwork/types.ts. The shared renderer uses deploy's built-in macOS/Tauri producer when available, or an explicitly installed host provider on any runtime. Plain Web without a provider preserves static artwork and hides the opt-in setting. Demand and acquire are separate; release leases through their granting provider, including when disposed or superseded. Pause hidden/background/Reduced Motion content. Run the dynamic-cover unit tests, fullscreen Cypress components and `pnpm run build`. This does not embed Web UI into the native iOS app.
-
-### Code Splitting
-
-Normal Web (`pnpm run build`) and Electron renderer builds use
-`manual-chunks.ts` to preserve the established larger `pages`, `core-vendor`,
-and `heavy-vendor` bundles. The legacy mobile build uses `pnpm run build:mobile`
-(`vite --mode mobile`), which leaves chunk ownership to Rollup so lazy modules
-stay separate instead of collapsing every page and dependency into startup
-chunks. Native Android and iOS builds do not build or embed these assets;
-`build:mobile` remains available for the legacy shared Capacitor code.
-
-The HTML boot shell and its inline styles load without the application
-stylesheet; `src/main.tsx` restores native preferences before dynamically
-importing `src/render-app.tsx`, which owns the application styles and React
-tree. When adding large dependencies or moving substantial lazy-loaded feature
-areas, verify both build modes: the normal Web output should retain the named
-large chunks, while the mobile `dist/index.html` should not preload optional
-route chunks or application CSS.
-
-## Tooling Notes
-
-- **Package manager**: pnpm only.
-- **Workspace**: root app, `packages/*`, `capacitor-plugins/*`, and
-  `coordination-worker` (Cloudflare service; Node.js >= 22).
-- **Linter/formatter**: Biome 2.0.6 — double quotes, trailing commas,
-  80-character line width, no unused vars/imports.
-- **TypeScript**: strict mode, path alias `@/` -> `src/`.
-- **Rust**: coordination server is a separate Cargo project under
-  `coordination-server/`.
-- **Native**: the native Android app lives under `android/` (`:core` services
-  + `:app` Compose UI); the native SwiftUI app and `AonsokuKit` live under
-  `ios/`. `capacitor-plugins/capacitor-native/` retains shared TypeScript
-  bridge definitions with no iOS or Android Capacitor target.
-- **Git hooks**: Husky is configured (`.husky/`) and pre-commit runs
-  `pnpm lint`.
-
-## Android Native App
-
-The Android app is written in Kotlin with Jetpack Compose and Material 3
-Expressive. It replaces the former Capacitor Android host; `capacitor-android`
-is no longer a runtime that ships, although the shared web code may still
-contain `capacitor-android` branches used for capability typing.
-
-- Toolchain: Gradle wrapper 9.x, AGP 9 (built-in Kotlin — do not apply
-  `org.jetbrains.kotlin.android`), Kotlin/Compose compiler plugin and KSP
-  versions pinned in `android/gradle/libs.versions.toml`, `compileSdk` 37,
-  `minSdk` 24, JDK 21. Build scripts are Kotlin DSL.
-- `android/app/build.gradle.kts` reads the product version from the root
-  `package.json` (`BuildConfig.APP_VERSION`), and its
-  `syncAonsokuSharedAssets` task packages `src/i18n/locales/*.json` as
-  `assets/i18n/` and the Poppins weights from `public/fonts` as
-  `assets/fonts/`. Translations therefore have one source of truth; add or
-  change strings in `src/i18n/locales`.
-- `versionCode`/`versionName` in `android/app/build.gradle.kts` are rewritten
-  by `capacitor-set-version` in `create-tag.yml`; keep exactly one occurrence
-  of each name in that file.
-- Release builds run R8 with resource shrinking. A resource is kept only when
-  code refers to it, so refer to resources as `R.*` constants, never by name
-  through `Resources.getIdentifier`; `:core` keeps the drawables its playback
-  notification uses in its own `res/`. Library consumer rules cover the
-  reflection the app relies on (kotlinx.serialization, Room, media3, OkHttp);
-  check `app/build/outputs/mapping/release/` after adding a dependency that
-  needs more.
-- Existing installs upgrade in place: the application id, encrypted
-  credential store, DataStore preferences (`pref.*`, `queue_state`), Room
-  library database, and audio/image cache directories are unchanged.
-- `docs/android-native-parity.md` records where the native app deliberately
-  differs from the web app, what it adds, and what only a device can check.
-  Keep it current when a difference is introduced or removed.
-
-App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
-
-- `AppGraph` is the application-scoped object graph (manual DI) created by
-  `AonsokuApplication`; it wraps `AppServices` from `:core` and is exposed to
-  composables through `LocalAppGraph`. It loads settings and restores the
-  session before the first frame.
-- `settings/`: `AppSettings` is the single serializable preferences document,
-  stored by `SettingsRepository` under the `native_app_settings` key of
-  `PreferencesService`. On the first native launch
-  `LegacySettingsImporter` seeds it from the zustand documents the former
-  WebView app persisted (`theme_store`, `lang_store`, `player_store`,
-  `app_store`, `cache_settings`, `pinned_home_store`, `player_history`).
-- `i18n/`: `I18n` loads the packaged locale JSON at runtime and resolves
-  dotted keys, `{{name}}` interpolation, CLDR plural suffixes, and dayjs-style
-  relative time, with English as fallback. Use `t("key")` / `plural(...)` in
-  composables; never hardcode user-facing strings.
-- `theme/`: `ThemePalettes.kt` is generated from `src/themes.css` (20 web
-  themes); `ColorSchemes.kt` maps the web tokens onto Material 3 roles and
-  `AonsokuTheme` applies `MaterialExpressiveTheme` with the expressive motion
-  scheme, Poppins typography, light/dark/system mode, per-mode theme choice,
-  and Material You dynamic color on Android 12+.
-- `session/SessionManager` owns sign-in state on top of
-  `AuthenticationService`: login with protocol-version check, primary/fallback
-  server selection, and logout.
-- `data/`: `api/SubsonicApi` is the typed OkHttp client for the UI layer; it
-  signs requests with the credentials owned by `AuthenticationService`, so the
-  UI, playback, and sync share one identity. `LibraryRepository` is the single
-  read/write entry point for screens: lists read the Room library through the
-  typed, parameterized `LibraryService.queryAlbums/querySongs/queryArtists`
-  (`LibraryQueries.kt`; the legacy DAO `getFiltered` sort expressions never
-  sorted) and fall back to the server while the library is empty; detail
-  pages emit the local copy first and then the server copy (`Loadable`), and
-  everything read online is written through to Room. Server-ordered album
-  lists (recently/most played) prefer the server when online. Search reads
-  Room once the first sync has finished and asks the server before that (or
-  when nothing local matches), and the search page searches again after a
-  sync.
-  `NetworkMonitor` defines "online" as an authenticated ping to a configured
-  URL succeeding (plus metered detection); `LibrarySyncCoordinator` runs the
-  startup sync and the throttled foreground incremental sync.
-- `data/image/`: artwork is loaded by Coil through `CoverArtFetcher`, which
-  resolves `CoverArt`/`AvatarArt` models to files in the native image cache
-  (`ArtworkStore` → `LibraryService.resolveCoverImage`/`downloadCoverImage`,
-  one 700px copy per cover id, bounded parallel downloads). The loader is
-  configured in one place, `artworkImageLoader`, used by `AonsokuApplication`
-  and by the smoke tests. Screens use `CoverImage`; never build authenticated
-  image URLs in UI code.
-- `data/lyrics/`: `LyricsRepository` (`AppGraph.lyrics`) finds the lyrics of a
-  song the way the web player does. OpenSubsonic structured lyrics
-  (`getLyricsBySongId`) come from the Room `lyrics` table or the server and
-  are written back to Room, so a song keeps them offline once they were
-  shown. Lyrics as text come from the sources in the order of
-  `LyricsSettings.sourcePriority`: the music server (`getLyrics`), LRCLIB
-  (`LyricsSources`, off when `lrcLibEnabled` is false, single artist for
-  LMS), and a custom lyrics server (JSON entries or plain text, optional
-  `Authorization` value). Answers are cached per song and settings by
-  `LyricsStore` under the cache directory; lookups that found nothing are not
-  repeated for five minutes. `LyricsParser` is the pure part: LRC (several
-  timestamps per line, inline translations as a second line with the same
-  timestamp, a romanization track matched by timestamp), structured tracks
-  (the second track is the translation), and the order of preference when
-  resolving what to show (`resolve`: synced structured, unsynced structured,
-  LRC text, plain text). Per-song choices live in
-  `LyricsSettings.selected`, keyed by `LyricsSong.key` (path, artist, title,
-  album, the key the web app used): the chosen custom-server entry, whose
-  lyrics `LyricsStore` keeps under the files directory, a timing offset, or
-  lyrics turned off. Only the newest `MAX_CHOICES` are kept. As on the web, a
-  chosen entry is served by the custom source in its turn, so it does not
-  override a source placed before it. `revision` changes whenever a choice
-  may have changed what `load` returns.
-- `player/`: `PlayerController` is the only UI-facing owner of playback. It
-  binds `PlaybackService`, mirrors its `StateFlow` snapshots into
-  `PlayerState`/`PlaybackProgress`, and turns user intent into
-  `AudioCommand`s. The queue rules of the web player live here and in the
-  pure `QueuePlanner`: the context queue always starts at the current song
-  (earlier songs are dropped, or rotated to the end with repeat-all),
-  shuffle/repeat changes rebuild it from the remembered source list, and
-  starting something new replaces playback immediately without a confirmation
-  dialog, including when manually queued songs remain. It also records play history (songs played ≥ 10s, stored through
-  `PreferencesService` play history), owns like toggling for the current song
-  (server + Room, mirrored to the notification via
-  `AudioService.setLikeActive`), pushes ReplayGain settings to the service,
-  and handles the `RemoteCommand`s the service cannot complete itself
-  (`like`, `shuffle`). It mirrors the service's sleep timer as
-  `sleepTimer` (`startSleepTimer`, end of track, cancel), and `playNow`
-  starts one song (a history entry) without discarding what is queued.
-  While another device is controlled (`showRemote`, see
-  `data/coordination/`), `state`, `progress`, and `volume` show that device
-  (`PlayerState.remoteDevice`) and intents become remote commands; `local`
-  is always this device's own playback. Screens call `PlayerController`;
-  they never talk to `PlaybackService` directly.
-- `ui/`: `AonsokuApp` is the root composable (theme, strings, session gate,
-  toasts). Toasts (`Toaster` / `ToastHost`) show at the top of the screen like
-  the web app's, a newer one replaces the one on screen, and a tap dismisses
-  one. `ui/shell/MainShell` hosts the type-safe Navigation Compose graph
-  (`ui/navigation/Routes.kt`) with one back stack per top-level tab and the
-  floating navigation bar (`FloatingNavBar`: Home/Library pill plus a detached
-  Search button), with the floating `ui/player/MiniPlayer` above it once
-  something is loaded. Scrolling pages add `LocalFloatingBarsPadding` to
-  their content padding. Going back, the page on top shrinks and then fades
-  away while the page below stays as it is, so a predictive back gesture
-  shows where it leads; this relies on every page being drawn on the app
-  background, which `page<Route>` in `AppDestinations.kt` does.
-- `ui/player/`: tapping `MiniPlayer` opens `FullscreenPlayer`, a sheet that
-  `MainShell` draws over the pages and the floating bars. It slides up,
-  follows a downward drag and a predictive back gesture, closes on back, and
-  while it is open the content below is removed from the semantics tree. The
-  playback notification and the system's media controls open it too:
-  `PlaybackService` puts `EXTRA_OPEN_PLAYER` on their intent, and
-  `MainActivity` hands the request to the shell through `PlayerSheetLink`.
-  The link also tells the activity while a `VolumeBar` of this device's
-  playback is on screen; the volume keys then change the volume without the
-  system's volume panel, as the web app has it. `FullscreenPlayerState`
-  (remembered by `MainShell`) holds whether it is open and its `PlayerTab`;
-  add a tab there rather than opening a second surface. The sheet is tinted
-  with the artwork (`PlayerPalette.kt`: the backdrop mixes the cover's
-  average color into the theme background by the `songColorIntensity`
-  setting, and `PlayerPalette` picks content colors that contrast with it;
-  composables inside read `LocalPlayerPalette` instead of the theme's
-  on-colors), and it reports through `LocalSystemBarsOverride` whether the
-  system bar icons must be light or dark. `PlayingView` is the
-  artwork/progress/transport/volume view built from `PlayerControls.kt`.
-  `rememberPlayerLyrics` loads the lyrics of the current song while the
-  player is open and reloads them when a lyric setting, the choice for the
-  song, or the reachability of the server changes; the lyrics tab button is
-  only disabled once it is known that there are none. `LyricsView` shows
-  synced lyrics that follow a frame clock interpolated between the service's
-  position reports (active line lit and resting near the top, others dimmed
-  and, on Android 12+, blurred; a tap seeks; scrolling by hand hides the
-  controls and pauses following for a few seconds; a long pause, a late
-  first line included, shows dots filling up) or plain lyrics;
-  `LyricsSettingsView` is the per-song page (lyrics off, offset, custom-server
-  search and entries).
-  `QueueView` shows the play history above the current song (out of sight
-  until scrolled to), then the manually queued songs and the context queue,
-  with drag-to-reorder inside a section (`ui/components/Reorder.kt`, which
-  restricts a drag to the rows `canMove` allows) and a menu per row. Screen
-  readers move a row with the "Move up"/"Move down" actions of
-  `Modifier.moveActions` instead, as in `ReorderableColumn`.
-  `AppNavigator.onOpen` runs whenever a page is requested and closes the
-  player, so a link followed from one of its menus is not hidden behind it.
-- Screens: each page is a `@Composable XScreen()` registered with
-  `page<XRoute>` in `ui/navigation/AppDestinations.kt` and backed by a
-  `ViewModel` obtained with `graphViewModel { XViewModel(it) }`
-  (`ui/components/GraphViewModel.kt`), which builds it from `AppGraph` and
-  scopes it to the navigation entry, so page state survives while the page
-  stays on a back stack. View models read
-  through `LibraryRepository`; `LoadableSource` wraps its cached-then-fresh
-  `Loadable` flows, and pages reload on `LibraryRepository.changes`
-  (`LibraryChange`) and when `NetworkMonitor` reports the server reachable
-  again. `AppNavigator.open(route)` pushes a page unless that exact route is
-  already on top; do not use `launchSingleTop` for it, which would replace an
-  album page with another album in place and reuse its view model. Wrap
-  suspending loads in `runSuspendCatching` (`data/RunSuspendCatching.kt`),
-  never `runCatching`: the latter swallows the cancellation of a superseded
-  load, which then publishes its empty result over the fresh one.
-  - `ui/home` (carousel, pinned items, album sections), `ui/library`
-    (library root with playlists, albums with filters, artists, songs,
-    radios), `ui/search`, and `ui/detail` (album, artist, playlist,
-    favorites).
-  - Detail pages share `DetailPage` + `DetailHeader`/`DetailActions`
-    (`ui/detail/`): the header is tinted with the artwork's average color
-    (`DetailHeaderState.accent`), and the page bar (`SubPageTopBar`) turns
-    solid and titled once the header title has scrolled under it.
-  - Lazy list keys must be unique: lists that may repeat a song (album
-    tracks, playlists, favorites) key by index + id, and id-keyed lists are
-    de-duplicated before they reach a lazy layout.
-- `ui/settings/`: `SettingsScreen` shows the list of settings pages, or the
-  page `SettingsRoute.page` names (`SettingsCategory`: server, appearance,
-  language, audio, content, storage, cross-device, privacy, in the web's
-  order; opened from the account sheet in
-  `ui/shell/UserSheet.kt`, which also opens `AboutDialog`). Pages are built
-  from `SettingsComponents.kt` (`SettingsPage` with `settingsSection` groups
-  of `SwitchSetting`, `SliderSetting`, `ChoiceSetting`, `FieldSetting`,
-  `ValueSetting` rows) and write straight to `SettingsRepository`; whatever
-  consumes a setting observes it, so a page never calls into a service. A
-  section is declared outside composition, so its title is resolved with
-  `LocalStrings.current.t(...)` rather than `t(...)`. Text fields commit when
-  they lose the focus or on the keyboard's done action. Short reorderable
-  lists inside a page (the lyric source priority) use
-  `ui/components/ReorderableColumn.kt`. Web settings that have no meaning
-  natively (automatic fullscreen, pointer cursors, browser picture-in-picture)
-  are left out. The storage page (`StorageSettings.kt`) shows the pools from
-  `OfflineManager.pools`, asks before it clears one, and opens
-  `CacheManagerPage` (`SettingsRoute("storage-items")`), which lists every
-  entry of the cache index by name. Library caching cannot be switched off
-  natively: the Room library is what every list reads.
-- `data/offline/OfflineManager` (`AppGraph.offline`) decides what is kept on
-  the device and is the app's only caller of `AudioCacheService`: the user's
-  downloads of songs, albums, playlists, and artists (the songs are written to
-  Room first so they can be listed offline, and a downloaded song brings its
-  lyrics and cover along); smart downloads (`SmartDownloads.wanted` in
-  `OfflineRules.kt`: favorite songs and favorite playlists, evaluated again
-  when the rules, the favorites, the playlists, the synced library, or the
-  connection change, and never on a metered connection); the playback-cache
-  and image quotas of `AppSettings.cache`; marking cached songs the synced
-  library no longer lists (`missingFromLibrary`); and the cover-art sync that
-  follows a library sync when the setting asks for it. Signing out clears the
-  downloads and images together with the library. Song rows and queue rows
-  show `ui/components/CachedIndicator`; menus use `DownloadAction` in
-  `ui/overlays/Menus.kt`. `ui/shell/SyncStatus.kt` holds the sync tiers, the
-  mark on the account picture (`syncBadge`), and the `SyncSection` of the
-  account sheet, whose "Sync Now" runs a full sync (the one on the storage
-  page is incremental). Downloads run in the app process without a foreground
-  service: they stop with the process, and the user's own resume at the next
-  start.
-- `data/coordination/CoordinationManager` (`AppGraph.coordination`) is the
-  app's side of cross-device playback; `CoordinationRuntime` keeps the socket,
-  snapshot publication, the remote commands this device executes, both sides
-  of a handoff, and the notification projection. The manager registers this
-  device with the music server's credentials (`CoordinationApi`: challenge,
-  register as platform `android`, token refresh, registering again when the
-  server no longer knows the refresh token, device list, rename, revoke,
-  account deletion), fetches a WebSocket ticket for every connection and
-  reconnects with a backoff capped at 30 s, and keeps the devices and the
-  snapshots the server projects (`CoordinationState`). A revoked device is
-  forgotten; signing out disconnects but keeps the registration, as on the
-  web. `enterRemoteControl` begins a control session and hands the device to
-  `PlayerController`; a queue replacement there asks against that device's
-  queue and is dropped when the target changes, and queue rows cannot be
-  removed or reordered (web parity). Control ends when the device goes
-  offline or stops playing. `requestHandoff` asks first when something plays
-  here (`HandoffState.pendingDeviceId`), then asks the server for the
-  device's queue, which the runtime prepares paused; the manager reports
-  `Prepare`, `Committed`, or the error (`DevicePlayback.handoffError`) and
-  gives up after 15 s. `DevicePlayback.group` sorts the devices into this
-  device, live, offline (snapshots up to 8 h old), and hidden, like the
-  web's device panel. History sync is not implemented; the web app never
-  calls it. The UI is in `ui/devices/`: `DevicesSheet` (`Overlay.Devices`,
-  opened from the home page's `OtherDevicesSection`, the player's devices
-  button, and its "Controlling …" chip) with `HandoffConfirmationDialog`; the
-  settings page is `ui/settings/CrossDeviceSettings.kt`.
-- `actions/LibraryActions` (`AppGraph.actions`) holds the library operations
-  shared by menus, cards, and pages: resolving the songs of an
-  album/artist/playlist for play / play next / add to queue, starring,
-  playlist and radio edits with their toasts, and pinning to the home page.
-  Starring is optimistic (`LibraryRepository.setStarred` keeps an override
-  until the server answers).
-- `ui/overlays/`: context menus, forms, and confirmations are not owned by
-  the page that opens them. A page calls
-  `LocalOverlays.current.show(Overlay.X(...))`; `OverlayHost` in `MainShell`
-  renders the one current `Overlay` (song/album/artist/playlist/radio menus
-  as modal bottom sheets built with `ui/components/ActionSheet.kt`, add to
-  playlist, playlist and radio forms, delete confirmations, song info, the
-  zoomable `ArtworkViewer`, and the player's sheets in `PlayerMenus.kt`:
-  current-song menu, sleep timer, and color intensity). Add new menus as
-  `Overlay` subtypes rather than page-local sheet state. An `ActionSheet`
-  item runs after the sheet has closed, so resolve what it acts on (a queue
-  index, for example) at that moment rather than when the sheet opened.
-
-App tests (`android/app/src/test`) are JVM unit tests. Besides the pure
-logic tests, `smoke/AppSmokeTest` runs the real app on Robolectric: the real
-`AppGraph`, native services, Room, DataStore, credential store, HTTP clients,
-and the Compose UI, against `smoke/FakeSubsonicServer` (an in-process
-MockWebServer with a fixed library). It signs in, lets the library sync, and
-walks through the pages, so a page that crashes while composing, loading, or
-navigating fails the build without a device. `smoke/SmokeWorld` builds that
-world per test: it installs `FakeAndroidKeyStore`, resets the process-wide
-`:core` singletons listed in `SmokeWorld.SINGLETONS` (add new ones there),
-runs the real `PlaybackService` in-process and hands its binder to
-`PlayerController`, and offers `waitUntil`, which runs main-thread and delayed
-work while background threads make progress. The shadowed audio output plays
-as fast as data arrives, so the fake server throttles `stream`: assert on the
-current song and the queue, not on `isPlaying`. Lazy pages only compose what
-is visible, so tests scroll to what they assert. Sheets and dialogs are
-windows with their own back dispatcher (`backInSheet`), and Robolectric's
-Compose never goes idle while a dialog window holds a `value`/`onValueChange`
-text field, so text fields in dialogs and sheets use the `TextFieldState`
-overloads. `smoke/FakeCoordinationServer` (`SmokeWorld.coordination`) is the
-coordination server's HTTP API and WebSocket on MockWebServer, used by the
-device journeys and `smoke/CoordinationManagerTest`. Add a journey there when
-adding a screen.
-
-The same journeys double as a way to look at the UI without a device:
-`snapshot("name")` calls in `AppSmokeTest` save a PNG per screen when the run
-passes `-PsmokeScreenshots=<directory>` (`smoke/SmokeScreenshots`, which draws
-sheets and dialogs over the activity they cover, centered and dimmed as the
-window manager would), and `-PsmokeTheme=dark`
-takes them in the dark theme. The fake server answers `getCoverArt` with a
-colored square per id, so artwork tinting shows up too, and it stands in for
-LRCLIB and a custom lyrics server (`SmokeWorld` passes its address to
-`AppGraph(lrcLibUrl = …)`; nothing a test does may reach the internet).
-`smoke/LyricsRepositoryTest` and `smoke/OfflineManagerTest` use the same
-world without a UI. For downloads the fake server has `throttleStreams`
-(switch it off, or a download takes as long as playing the song),
-`failStreams`, and `starredPlaylists`; `holdSongSync` keeps the first sync
-from finishing. `SmokeWorld.metered(...)` sets
-whether the shadow network is metered (unmetered unless a test says so;
-Robolectric's own default counts as metered, which holds smart downloads and
-automatic syncs back). Two things
-differ from a device there: the test image loader decodes with `BitmapFactory`
-and does not crossfade (Robolectric has no `ImageDecoder`, and a fade would be
-caught half-way), and the screen size is the one in the test's `@Config` (the
-journeys assume that phone size). Review layout changes this way before asking
-for a device run.
-
-`AudioService` additions made for the native UI (all executed by
-`PlaybackService`): `PlayRadio` (internet radio as a queue-less live stream;
-`AudioPlaybackSnapshot.radioId` marks it), `ClearPlayback`, `PlayUserQueueAt`
-and `ReorderUserQueue`, `setLikeActive`, `getSleepTimerMode`, and
-`setReplayGain` (`ReplayGainCalculator` turns the song's stored ReplayGain
-tags into a player volume). Queue snapshots are now also published when the
-context queue, repeat mode, or shuffle flag changes, and an ExoPlayer failure
-is reported as `AudioEvent.Error` with state `failed`.
-
-## Commit Message Format
-
-`<type>(<scope>): <subject>`
-
-- **type** (required): feat, fix, refactor, test, chore, i18n
-- **scope** (optional): a parenthesized area of the codebase, e.g. (queue),
-  (cache), (i18n), (fullscreen), (settings), (header), (user-dropdown)
-- **subject**: a concise, lowercase imperative description without a trailing
-  period. For fix commits, it often explains the problem solved; for feat, what
-  was added.
-
-Examples:
+`<type>(<scope>): <subject>` — type is one of feat, fix, refactor, test,
+chore, i18n; scope is optional (e.g. `(queue)`, `(cache)`, `(ios)`,
+`(fullscreen)`); the subject is lowercase imperative without a trailing
+period. Omit the scope for cross-cutting changes.
 
 - feat(cache): add global AudioCacheQueue with priority scheduling
 - fix: robust service worker update detection
-- refactor(user-dropdown): reorder menu and remove sync controls
-- test: add and improve vitest tests for sync/cache modules
 - chore: bump to v0.30.0
-
-The scope is omitted when the change is cross-cutting or does not fit a
-specific area. This follows the Conventional Commits convention.
-
-## Multi-Stack Native Playback
-
-The project implements a unified playback abstraction layer (`PlaybackBackend`
-interface) supporting multiple playback stacks:
-
-| Stack | Runtime | Implementation |
-|---|---|---|
-| Web Audio (HTMLAudioElement) | web, electron | `src/player/playback/web-backend.ts` |
-| Android native app (no TS) | android | `android/core` `PlaybackService` / `AudioService` |
-| Native SwiftUI audio | iOS 16+ | `ios/AonsokuKit/Sources/AonsokuKit/Audio/AudioService.swift` |
-| Desktop native audio bridge | electron | `electron/preload/native-audio.ts` + `electron/main/native/audio/` |
-
-Key files:
-
-- `src/player/playback/types.ts` — unified `PlaybackBackend` interface.
-- `src/player/playback/backend-factory.ts` — platform-aware backend selection.
-- `src/native/audio/` — native audio facade and shared TS types.
-- `electron/preload/native-audio.ts` and `electron/main/native/audio/` —
-  desktop bridge IPC plus a minimal Node.js `NativeAudioService`
-  implementing the base `@aonsoku/audio-contract` playback methods through an
-  embedded libmpv backend. `engine-factory.ts` creates `LibMpvAudioEngine`
-  through the `MpvPlayer` boundary and the Node-API addon in
-  `electron/main/native/audio/libmpv/`. The legacy
-  `electron/main/native-audio/` path re-exports the new implementation for
-  compatibility. Desktop native playback requires the libmpv addon and dynamic
-  library to be available; production packages place them under
-  `resources/native-audio/<platform>-<arch>/` with a manifest generated by
-  `pnpm native-audio:prepare`. `libmpv-binding.ts` validates packaged
-  manifests, uses `process.resourcesPath` in packaged apps, and falls back to
-  the source build path for development. During Electron development, the
-  source build is preferred over a stale `resources/native-audio` copy;
-  packaged apps keep the packaged resource first. Missing native pieces
-  produce startup diagnostics and visible `error` events while cache/download
-  APIs remain usable. Before the renderer selects native playback, a
-  synchronous Electron capability handshake confirms that the binding loaded,
-  a throwaway `mpv_initialize` succeeds without registering system commands,
-  and the addon exposes the required system-media update/clear methods; a
-  failed or missing handshake keeps Web Audio, renderer Media Session, and the
-  web queue controller active. This is a binding-capability check, not proof
-  that an OS media surface is currently healthy. `make`, `publish`, and
-  platform package scripts run strict native audio verification and fail if
-  addon/runtime files are missing; development
-  `build:unpack` runs the non-strict verifier. The Electron service includes a
-  desktop queue engine aligned with the mobile native plugin contract for
-  context/user queues, shuffle/repeat, full-state export, scrobble buffering,
-  sleep timers, remote playback projection, and a platform-scoped system
-  adapter for HUD/like integration. `NativeAudioService` serializes all
-  playback and queue mutations through one FIFO shared by renderer IPC,
-  system-media commands, playback-ended advancement, sleep timers, and state
-  restore; queue-driven nested loads use private non-enqueuing helpers to avoid
-  deadlocks. Asynchronous engine failures join the same FIFO, settle buffering,
-  playback, scrobble, persistence, and renderer state once per service load
-  generation, and stale queued failures are ignored after a newer load begins.
-  The engine event contract does not expose libmpv playlist-entry ids, so an
-  old-source error first delivered after a new load has already begun cannot be
-  distinguished at the service boundary. A failed queue load restores the
-  command's pre-mutation queue and source snapshot before later commands run,
-  while read-only and download/cache APIs remain outside the playback FIFO.
-  Desktop native playback also owns Subsonic now-playing and scrobble
-  submission in the main process. The playback FIFO only settles playing
-  segments into the persistent `DesktopScrobbleBuffer`;
-  `DesktopScrobbleSubmitter` uses the existing native bridge
-  credential/request path asynchronously, applies the mobile threshold
-  (`min(duration * 50%, 240s)`), and retries pending entries in order on ready
-  or later playback opportunities. Each play has a stable entry id so a
-  successful retry removes exactly that play even when the same song appears
-  more than once. The renderer `useScrobble` hook remains active only for Web
-  Audio, including Electron fallback, as gated by
-  `shouldUseNativePlaybackBackend()`.
-  Special desktop volume behavior: the
-  Electron bridge keeps the mobile `setSystemVolume` method name for contract
-  parity, but it controls only the embedded player/libmpv volume and must not
-  change the user's OS output volume. See `docs/native-audio-libmpv.md` for
-  build, smoke-test, packaging, diagnostics, and release details.
-  The Node-API addon publishes active libmpv playback directly to each desktop
-  system media surface: `MPNowPlayingInfoCenter` on macOS, SMTC on Windows,
-  and MPRIS2 over the session D-Bus on Linux. Do not rely on the renderer Web
-  Media Session for desktop native-audio registration; the renderer disables
-  `navigator.mediaSession` via `shouldUseNativePlaybackBackend()`
-  (`src/utils/setMediaSession.ts`) whenever the native backend owns the system
-  media session, so the addon/plugin is the single source of truth. On macOS
-  `electron/main/index.ts` also appends `disable-features=HardwareMediaKeyHandling`
-  before `app.whenReady()`: Chromium's `HardwareMediaKeyHandling` feature (on by
-  default for audio-playing Electron apps) otherwise claims the macOS Now Playing
-  slot and routes Control Center / media-key commands to its own
-  `RemoteCommandCenterDelegate`, starving the addon's `MPRemoteCommandCenter`
-  handlers (play/pause, scrubber, and media keys stop firing). With it disabled
-  the addon is the sole media session owner. On macOS the
-  addon also registers `MPRemoteCommandCenter` handlers (required for Control
-  Center / Now Playing visibility and media-key routing) and forwards system
-  media commands back to JS as `system-media-command` events; these flow
-  through `LibMpvAudioEngine` to `NativeAudioService.#handleSystemMediaCommand`,
-  which applies seek/play/pause/toggle/next/previous directly to local playback
-  (matching the desktop taskbar chrome's `handleRemoteCommand` path) so the
-  system scrubber and media keys take effect without a main-process -> renderer
-  -> main-process round-trip. `like`/`shuffle` still forward to the renderer as
-  `remoteCommand` events (their state is owned there), and remote-control
-  projection routes commands to the controlled device instead of acting
-  locally. Remote projection metadata is also published through the Electron
-  main-process engine even though coordination itself is native-owned. Native
-  player instances own their last global system-session publication: teardown
-  only clears a session still owned by that instance, and command-handler
-  detachment precedes player/TSFN destruction so old or finalized players
-  cannot clear or call into a newer owner. Windows routes SMTC transport
-  buttons (play/pause/next/previous) back to JS the same way, but the classic
-  `SystemMediaTransportControls`
-  API has no seek/scrubber command, so Windows position changes are
-  display-only; Linux routes MPRIS Player method calls (play/pause/playpause/
-  stop/next/previous/seek/setposition) back to JS through the same dispatcher,
-  advertises only the capabilities it can prove from the active track and
-  command handler (queue-bound next/previous remain false), exposes a fixed
-  playback rate of 1.0, validates `SetPosition` track ids and bounds, and emits
-  `Seeked` only after the async seek is reflected back into the native media
-  state. It answers `Get`/`GetAll` for both the Player and Root interfaces with
-  a full introspection XML. MPRIS `Stop` dispatches the shared native stop
-  command, which clears local playback; `OpenUri` is unsupported. The addon
-  reads `artworkUrl` from
-  `NativeAudioMetadata`: on macOS it asynchronously fetches the image and sets
-  `MPMediaItemArtwork` (cached per-URL, stale downloads are ignored); on Linux
-  it exposes `mpris:artUrl`. Linux accepts only a cached local `file://` URI and
-  omits artwork on a cache miss so authenticated Subsonic URLs and replayable
-  credentials are never published on the session bus. Platform artwork
-  consumers cannot resolve the renderer's `aonsoku-media://` custom protocol,
-  so `electron/main/core/events.ts` wires an `artworkUrlResolver`
-  into the desktop audio service that translates `aonsoku-media://getCoverArt`
-  URLs (renderer-driven loads) and bare cover-art ids (queue-driven loads) into
-  a safe local cached file for Linux or authenticated Subsonic HTTP URLs on
-  macOS/Windows before metadata reaches the engine. The
-  service also re-syncs the system media session's elapsed time after a seek
-  so the Now Playing scrubber stays accurate between play/pause updates.
-  Windows sets the SMTC `Thumbnail` from the resolved HTTP `artworkUrl` via
-  `RandomAccessStreamReference::CreateFromUri`, letting the OS fetch the
-  image. Linux builds require
-  the system `dbus-1` development package in addition to libmpv headers.
-- `src/player/queue-controller/` — queue management
-  (`web-controller` / `native-controller`). Runtimes with native playback
-  support, including Electron when the desktop bridge is available, attempt the
-  native controller first and fall back to the web controller on construction
-  failure.
-- `src/store/player/playback-actions.ts` — runtime-aware action dispatch.
-- `src/utils/capabilities.ts` — runtime detection and capability matrix.
-
-### CI Native Audio Builds
-
-The Electron build/release/nightly GitHub Actions workflows compile the libmpv
-Node-API addon on every target platform/arch through the reusable composite
-action `.github/actions/setup-native-audio`. It installs or fetches libmpv
-development files, runs `pnpm native-audio:build`, stages the runtime
-libraries into `resources/native-audio/<platform>-<arch>/`, and runs
-`pnpm native-audio:smoke:packaged` before the Electron build.
-
-- **macOS**: `brew install mpv`; `scripts/native-audio/ci/collect-runtime-darwin.mjs`
-  walks the `otool -L` closure of `libmpv.2.dylib`, copies the Homebrew dylib
-dependency set into a staging directory, rewrites their install ids and
-cross-references to `@loader_path/<name>`, and patches the addon's libmpv
-reference. Dependency traversal resolves `@loader_path` against each real
-binary and `@rpath` through its `LC_RPATH` entries, inherited runpaths and
-Homebrew's `lib` directory; unresolved dependencies fail collection before
-packaging. The x86_64 build runs on `macos-15-intel` (the last GitHub-hosted
-Intel runner; `macos-13` is retired) and the arm64 build on `macos-latest`.
-- **Windows**: `scripts/native-audio/ci/fetch-libmpv-windows.mjs` downloads the
-`mpv-dev-<arch>` and `mpv-<arch>` archives from `shinchiro/mpv-winbuild-cmake`,
-stages the runtime DLLs, and generates an MSVC-compatible `mpv.lib` import
-library from `libmpv-2.dll` with `dumpbin`/`lib` (via `ilammy/msvc-dev-cmd`).
-The `electron/node-gyp` fork is archived (2025-10-11) and pinned via a git
-tarball, so it never gained Visual Studio 2026 (version 18) support; current
-GitHub Actions Windows runners (`windows-latest`, `windows-11-arm`) resolve to
-the `win25-vs2026` image. `build-addon.mjs` therefore invokes the idempotent
-`scripts/native-audio/ci/patch-node-gyp-vs2026.mjs` on Windows before spawning
-node-gyp, backporting the VS 2026 / `v145` toolset detection from upstream
-nodejs/node-gyp 69e5fd2 into the installed `@electron/node-gyp`
-`find-visualstudio.js` in place. Electron build/release/nightly workflows also
-install Windows dependencies with `--ignore-scripts`, apply that patch, then
-run `pnpm rebuild --pending` before native-audio setup; this allows dependency
-install scripts (including sharp on Windows ARM64) to use VS 2026 too.
-The packaged smoke fixture stays paused during system-session/probe setup,
-seeks before resuming, and waits for playback progress before stopping. This
-prevents a slow runner from exhausting the two-second WAV before seeking.
-The Linux addon's `$ORIGIN` rpath is
-single-quoted in `binding.gyp` (`-Wl,-rpath,'$$ORIGIN'`) so the shell does not
-expand it to empty before the linker records it.
-- **Linux**: builds an **audio-only libmpv from source** via
-  `scripts/native-audio/ci/build-libmpv-linux.mjs` (meson + ninja, mpv source
-  pinned to a release commit SHA in `RELEASE_MPV_VERSIONS` and verified with
-  `git rev-parse HEAD` after clone/fetch) with all video output, GPU, display,
-  and hardware-acceleration features disabled (`-Dgl/vulkan/egl/wayland/x11/drm/vaapi/vdpau/libplacebo
-  =disabled` etc.). The distro `libmpv-dev` / `libmpv2` package is
-  intentionally not used because it transitively depends on the graphics
-  stack (GL/EGL/Vulkan/X11/DRM/libplacebo), making runtime bundling
-  impractical. The audio-only `libmpv.so` only depends on FFmpeg, libass,
-  audio output client libs (ALSA + PulseAudio), and base-system libs.
-  `scripts/native-audio/ci/collect-runtime-linux.mjs` walks the `ldd`
-  dependency closure, copies every non-base-system `.so` into a flat staging
-  directory using soname filenames, and applies `patchelf --set-rpath
-  '$ORIGIN'` so the bundled libs resolve each other without touching system
-  paths. Build deps: `build-essential git meson ninja-build pkg-config
-  patchelf libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev
-  libswresample-dev libswscale-dev libass-dev libpulse-dev libasound2-dev
-  libdbus-1-dev dbus-daemon squashfs-tools`. All three Linux makers (`.deb`, `.rpm`, AppImage) bundle
-  the audio-only libmpv runtime closure and declare **no** libmpv-related
-  package dependency. They do declare a **glibc baseline dependency**
-  (`depends: ["libc6 (>= 2.35)"]` / `requires: ["glibc >= 2.35"]` in
-  `forge.config.ts`) because CI builds on Ubuntu 22.04 (glibc 2.35). The
-  resulting packages require glibc >= 2.35 at runtime.
-  Linux CI uses strict `--require-runtime-libs` verification, same as macOS
-  and Windows. Linux installs `dbus-daemon` and runs the packaged smoke check
-  inside an isolated `dbus-run-session` because GitHub-hosted Linux runners
-  are headless. The addon immediately skips optional MPRIS registration when
-  `DBUS_SESSION_BUS_ADDRESS` is absent, so missing desktop integration cannot
-  block playback. The `build:linux`, `make`, and `publish` npm scripts also run
-  `scripts/native-audio/run-packaged-smoke.mjs --only linux`, which starts the
-  same isolated session bus (it is a no-op on macOS/Windows). On a Linux host,
-  `verify-libmpv-package.mjs` additionally invokes
-  `scripts/native-audio/linux-runtime-linkage.mjs`, which runs `ldd` and
-  `readelf -d` on the addon and every bundled `.so`: no dependency may be
-  `not found`, every bundled `.so` must carry a `$ORIGIN` rpath/RUNPATH, and
-  the addon's `libmpv.so` must resolve to a path inside the bundle directory
-  (proving the `$ORIGIN` bundle is self-contained rather than binding to a
-  system libmpv). macOS/Windows and cross-builds skip the deep check.
-  MPRIS dispatch thread drains outgoing signals asynchronously; session updates
-  must not synchronously flush D-Bus while holding the shared state mutex.
-  The native-audio CI action compiles `scripts/native-audio/ci/mpris-session-smoke.cc`
-  against that implementation and tests 100 updates, signal delivery and shutdown
-  inside an isolated session bus with a 15-second process timeout.
-  The AppImage target (`@reforged/maker-appimage`) is built
-  alongside the `.deb`/`.rpm` by `electron-forge make --platform linux` and
-  is now self-contained; it shells out to the system `mksquashfs`
-  (`squashfs-tools`) and downloads the AppImage type2 runtime at make time.
-
-### Modification Rules
-
-When modifying playback-related functionality, **all stacks must remain
-feature-consistent**:
-
-1. Playback logic changes -> update both `web-backend.ts` and
-   `native-backend.ts` when the behavior applies to both.
-2. Queue logic changes -> update both `web-controller.ts` and
-   `native-controller.ts`.
-3. Playback action changes -> cover the Web/Electron paths in
-   `playback-actions.ts` and mirror product behavior in Android
-   `PlayerController`/`AudioService` and iOS `PlayerStore`/`AudioService`
-   when applicable.
-4. New playback features -> define them in the `PlaybackBackend` interface and
-   implement/degrade them in all backends.
-5. Platform capability differences (`capabilities.ts`) -> degrade gracefully
-   when unavailable, never silently ignore.
-6. Remote-control or handoff changes -> verify local playback, remote playback
-   projection, and native coordination paths.
-
-### Native Player Debug Window (Electron desktop)
-
-A developer/debug window mirroring the mobile `DebugViewController` /
-`DebugActivity` (Playback / Info / Logs tabs, 2s auto-refresh). Entry point is
-macOS-only, under the View application menu ("Native Player Debug…"); other
-platforms have no menu entry yet. The window is a standalone `BrowserWindow`
-that loads the dedicated Electron-only renderer entry
-`electron/renderer/native-debug/index.html` (not part of the shared `src/` SPA).
-
-- Main-process debug surface lives in `electron/main/native/debug/`:
-  `NativeDebugLogger` (ring buffer, mirroring mobile `NativeLogger`),
-  `debug-provider` (aggregates `NativeFullState` + libmpv diagnostics +
-  credentials + process info + logs into one snapshot), and IPC handlers
-  (`aonsoku-native-debug:snapshot|control|clear-logs`). The window itself is
-  managed in `native-debug-window.ts`; `NativeAudioService.getDebugExtras()`
-  exposes engine diagnostics + the live buffering flag.
-- Preload bridge `electron/preload/native-debug.ts` exposes
-  `window.aonsokuNativeDebug`; `window.api.openNativeDebug()` opens the window.
-- The main native audio stack (`DesktopNativeAudioService`,
-  `DesktopQueueEngine`, `LibMpvAudioEngine`) is instrumented with
-  `nativeLogger` calls (sources `audio-service` / `queue-engine` /
-  `libmpv-engine`) so the Logs tab shows real activity. Avoid logging
-  progress events (too noisy).
-
-## Deploy Native Features
-
-The native iOS app uses `AudioService` in `ios/AonsokuKit` for both phone and
-CarPlay. `CarPlaySceneDelegate` registers the CarPlay scene role beside the
-SwiftUI phone scene. CarPlay's Apple list templates use the native GRDB library,
-image cache and existing playback service. Rows keep identity across refreshes,
-fill the system list capacity, and paginate with actual offsets. Queue entries
-carry occurrence indices and revisions so duplicate tracks and stale selections
-remain safe. Selection preparation has a 15-second deadline, cancellation releases
-the row completion immediately, and a stale generation cannot apply a new queue.
-Remote playback disables CarPlay transport actions. No CarPlay coordination client
-or second audio service is created. The default entitlement is
-`Aonsoku/Resources/CarPlay.entitlements`; a device build without the capability can
-set `AONSOKU_ENTITLEMENTS=Aonsoku/Resources/App.entitlements`.
-
-`Audio/LockScreenArtwork*.swift` and `DynamicCoverRegistry.swift` own the iOS
-static/motion artwork producer, source-aware resolution, Core ML model manager,
-resource policy and leased disk cache. The existing fenced `ImageCacheManager`
-publication handles original quality above thumbnails and uses `NetworkService`
-for authenticated original downloads. System animated artwork is gated to iOS 26;
-iOS 16+ retains ordinary artwork and the native fullscreen consumer where available.
-`ArtworkPreferences` exposes settings and video/model management to SwiftUI.
-`DynamicPlayerArtwork` uses a muted, visible-only looping video in the single
-existing artwork slot; it retains an asset lease until playback releases the file.
-Phone scene changes never create another audio service. Fullscreen dynamic artwork
-is opt-in, and background/reduced-motion/resource rules remain effective.
-
-All runtimes retain deploy's immediate queue replacement behavior, including
-remote playback; Play Next and append remain separate actions. Main's optional
-`window.aonsokuDynamicCover` contract remains available on every runtime, after
-built-in native provider selection. Keep both generic provider and native bridge
-unit coverage when changing that selection.
-
-Web/Tauri fullscreen keeps deploy's CSS atmosphere, feathered/mirrored dynamic
-artwork edges and focused lyric emphasis. Shared titles use main's `ScrollingText`.
-Keep native and shared localization complete (`pnpm run i18n:check` and
-`node scripts/check-ios-strings.mjs`).
-
-Validation (macOS + Xcode):
-- `bash scripts/test-ios-native.sh`: native services, CarPlay library/queue/templates,
-  immediate queue replacement and app service tests; no real server/device required.
-  Optional `IOS_DERIVED_DATA_PATH` and `IOS_PACKAGE_CACHE_PATH` reuse local build caches.
-- `node scripts/artwork/test-resolution.mjs`: shared Apple artwork geometry/demand.
-- `node scripts/ios/test-dynamic-cover-interface.mjs`: publication/leases.
-- `node scripts/ios/test-lock-screen-artwork.mjs`: isolated Mac renderer/video/cache;
-  optional model downloads still require `AONSOKU_TEST_MODEL_DOWNLOAD=1`.
-- `cargo test --manifest-path src-tauri/Cargo.toml --lib dynamic_cover::tests::webkit_video_ranges`.
-
-The old Capacitor WK shell fixtures are historical and do not validate the native
-SwiftUI app. New phone navigation uses main's native tabs and bottom accessory;
-no WKWebView shell is mounted by the shared renderer.

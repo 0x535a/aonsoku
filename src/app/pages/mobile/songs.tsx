@@ -1,17 +1,14 @@
-import {
-  EllipsisVertical,
-  Music2Icon,
-  SearchIcon,
-  SortAscIcon,
-} from "lucide-react";
+import { EllipsisVertical, SearchIcon, SortAscIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
+import { useFavoritesFilter } from "@/app/components/favorites/library-filter";
+import { MobilePageHeader } from "@/app/components/header/mobile-page-header";
 import { InfiniteScroll } from "@/app/components/infinite-scroll";
-import { MobileEmptyState } from "@/app/components/mobile/empty-state";
+import { LibraryPlaybackRow } from "@/app/components/library/playback-row";
+import { FavoriteMark } from "@/app/components/mobile/mobile-media-list";
 import { MobileSearchBar } from "@/app/components/mobile/search-bar";
 import { MobileSortDrawer } from "@/app/components/mobile/sort-drawer";
-import { MobilePageHeader } from "@/app/components/header/mobile-page-header";
 import { SongMenuOptions } from "@/app/components/song/menu-options";
 import { CachedIndicator } from "@/app/components/table/cached-indicator";
 import { CoverImage } from "@/app/components/table/cover-image";
@@ -22,24 +19,28 @@ import {
   DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu";
 import { Skeleton } from "@/app/components/ui/skeleton";
+import { useLibraryFavorites } from "@/app/hooks/use-library-favorites";
 import { useTotalSongs } from "@/app/hooks/use-total-songs";
 import {
   getOfflineSongsList,
   useOfflineInfiniteQuery,
 } from "@/lib/offlineQueryClient";
 import { getArtistAllSongs, songsSearch } from "@/queries/songs";
+import { subsonic } from "@/service/subsonic";
 import { useIsCurrentPlaying, usePlayerActions } from "@/store/player.store";
+import { ISong } from "@/types/responses/song";
 import {
-  AlbumsFilters,
   AlbumsSearchParams,
   SongsOrderByOptions,
   SortOptions,
 } from "@/utils/albumsFilter";
+import { LIST_QUEUE_LIMIT } from "@/utils/list-playback";
 import { queryKeys } from "@/utils/queryKeys";
 import { SearchParamsHandler } from "@/utils/searchParamsHandler";
-import { ISong } from "@/types/responses/song";
 
 const DEFAULT_OFFSET = 100;
+
+type SongsPage = Awaited<ReturnType<typeof songsSearch>>;
 
 function MobileSongsFallback() {
   const { t } = useTranslation();
@@ -78,6 +79,8 @@ function MobileSongsFallback() {
 
 export default function MobileSongsList() {
   const { t } = useTranslation();
+  const { favoritesOnly } = useFavoritesFilter();
+  const favorites = useLibraryFavorites(favoritesOnly);
   const [searchParams] = useSearchParams();
   const { getSearchParam } = new SearchParamsHandler(searchParams);
   const { setSongList } = usePlayerActions();
@@ -103,11 +106,22 @@ export default function MobileSongsList() {
   const filterByArtist = artistId !== "" && artistName !== "";
 
   async function fetchSongs({ pageParam = 0 }) {
+    if (favoritesOnly) {
+      const songs = await getOfflineSongsList({
+        filter,
+        query,
+        artistId,
+        orderBy,
+        sort,
+        source: favorites.data?.song ?? [],
+      });
+      return { songs, nextOffset: null };
+    }
     if (filterByArtist) {
       return getArtistAllSongs(artistId, { orderBy, sort });
     }
     return songsSearch({
-      query: filter === AlbumsFilters.Search ? query : "",
+      query: query,
       songCount: DEFAULT_OFFSET,
       songOffset: pageParam,
       orderBy,
@@ -117,10 +131,20 @@ export default function MobileSongsList() {
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useOfflineInfiniteQuery(
-      [...queryKeys.song.all, filter, query, artistId, orderBy, sort],
+      [
+        ...queryKeys.song.all,
+        filter,
+        query,
+        artistId,
+        orderBy,
+        sort,
+        favoritesOnly,
+        favorites.dataUpdatedAt,
+      ],
       ({ pageParam }) => fetchSongs({ pageParam }),
       {
         initialPageParam: 0,
+        enabled: !favoritesOnly || !favorites.isLoading,
         getNextPageParam: (lastPage) => lastPage.nextOffset,
         offlineFn: async () => ({
           songs: await getOfflineSongsList({
@@ -129,6 +153,7 @@ export default function MobileSongsList() {
             artistId,
             orderBy,
             sort,
+            source: favoritesOnly ? (favorites.data?.song ?? []) : undefined,
           }),
           nextOffset: null,
         }),
@@ -137,28 +162,61 @@ export default function MobileSongsList() {
 
   const songlist = data?.pages.flatMap((page) => page.songs) ?? [];
 
+  // Play and Shuffle take the songs the page has yet to load too. Shuffling
+  // the whole library takes a random sample of it, as on the native apps.
+  async function loadSongsToPlay(shuffled: boolean) {
+    if (!hasNextPage) return songlist;
+
+    if (shuffled && query === "") {
+      const songs = await subsonic.songs.getRandomSongs({
+        size: LIST_QUEUE_LIMIT,
+      });
+      return songs ?? [];
+    }
+
+    if (!shuffled) {
+      const { songs } = await songsSearch({
+        query,
+        songCount: LIST_QUEUE_LIMIT,
+        songOffset: 0,
+        orderBy,
+        sort,
+      });
+      return songs;
+    }
+
+    const songs: ISong[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      // Typed here: the loop would otherwise infer it from itself.
+      const page: SongsPage = await songsSearch({
+        query,
+        songCount: LIST_QUEUE_LIMIT,
+        songOffset: offset,
+        orderBy,
+        sort,
+      });
+      if (page.songs.length === 0) break;
+      songs.push(...page.songs);
+      offset = page.nextOffset;
+    }
+    return songs;
+  }
+
   const title = filterByArtist
     ? t("songs.list.byArtist", { artist: artistName })
     : t("sidebar.songs");
 
-  const hasSearchFilter = filter === AlbumsFilters.Search && query !== "";
+  const hasSearchFilter = query !== "";
 
   if (isLoading && songlist.length === 0 && !hasSearchFilter) {
     return <MobileSongsFallback />;
   }
 
-  if (songlist.length === 0 && !hasSearchFilter) {
-    return (
-      <MobileEmptyState
-        headerTitle={title}
-        title={title}
-        description={t("command.noResults")}
-        icon={<Music2Icon className="size-12" />}
-      />
-    );
-  }
-
-  const songCount = (filterByArtist ? songlist.length : songCountData) ?? 0;
+  const songCount =
+    (favoritesOnly || filterByArtist || hasSearchFilter
+      ? songlist.length
+      : songCountData) ?? 0;
 
   return (
     <div className="w-full flex flex-col">
@@ -190,7 +248,7 @@ export default function MobileSongsList() {
               <SearchIcon className="size-5" />
             </Button>
             <Button
-              variant="ghost"
+              variant={favoritesOnly ? "default" : "ghost"}
               size="icon"
               className="size-10"
               onClick={() => setSortOpen(true)}
@@ -201,15 +259,23 @@ export default function MobileSongsList() {
         </div>
         <div className="px-4">
           <MobileSearchBar
+            keepFilters
             open={searchOpen}
             onOpenChange={handleSearchOpenChange}
             placeholder={t("songs.list.search.placeholder")}
           />
         </div>
+        {songlist.length > 0 && (
+          <LibraryPlaybackRow
+            className="px-4 pb-2"
+            loadSongs={loadSongsToPlay}
+            sourceName={title}
+          />
+        )}
         {songlist.length === 0 ? (
           <div className="flex justify-center items-center py-16">
             <p className="text-sm text-muted-foreground">
-              {t("command.noResults")}
+              {t(favoritesOnly ? "favorites.noSongs" : "common.noResults")}
             </p>
           </div>
         ) : (
@@ -217,6 +283,7 @@ export default function MobileSongsList() {
             <MobileSongRow
               key={`${song.id}-${index}`}
               song={song}
+              marksFavorite={!favoritesOnly}
               onClick={() =>
                 setSongList(songlist, index, false, undefined, title)
               }
@@ -236,9 +303,12 @@ export default function MobileSongsList() {
 
 function MobileSongRow({
   song,
+  marksFavorite,
   onClick,
 }: {
   song: ISong;
+  /** Favorites get a heart in the margin, unless the list is only those. */
+  marksFavorite: boolean;
   onClick: () => void;
 }) {
   const isCurrentPlaying = useIsCurrentPlaying(song.id);
@@ -247,7 +317,7 @@ function MobileSongRow({
     <div
       role="button"
       tabIndex={0}
-      className="flex items-center gap-3 px-4 py-2 active:bg-accent/50 transition-colors focus:outline-none focus:bg-accent/30"
+      className="relative flex items-center gap-3 px-4 py-2 active:bg-accent/50 transition-colors focus:outline-none focus:bg-accent/30"
       onClick={onClick}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -256,6 +326,7 @@ function MobileSongRow({
         }
       }}
     >
+      {marksFavorite && <FavoriteMark song={song} className="left-1" />}
       <CoverImage
         coverArt={song.coverArt}
         coverArtType="song"

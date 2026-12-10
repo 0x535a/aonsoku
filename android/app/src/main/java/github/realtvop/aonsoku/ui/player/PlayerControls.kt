@@ -1,8 +1,14 @@
 package github.realtvop.aonsoku.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -41,13 +47,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,8 +66,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,6 +97,8 @@ import github.realtvop.aonsoku.player.PlayerState
 import github.realtvop.aonsoku.player.RepeatMode
 import github.realtvop.aonsoku.ui.components.formatClock
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlinx.coroutines.delay
 
 /** Horizontal room the slider keeps at both ends for its thumb. */
 val PlayerSliderInset = 10.dp
@@ -91,10 +106,22 @@ val PlayerSliderInset = 10.dp
 private val PlayerSliderHeight = 36.dp
 private const val DISABLED_ALPHA = 0.38f
 
+// The buffering stripes every player shares: bands 6dp across at 45°, a
+// light and a dark one, moving toward the end of the track by one period
+// every 0.6s, shown after 800ms of waiting and faded in and out over 0.25s.
+private val BufferingBand = 6.dp
+private val BufferingLight = Color.White.copy(alpha = 0.26f)
+private val BufferingDark = Color.Black.copy(alpha = 0.3f)
+private const val BUFFERING_CYCLE_MS = 600
+private const val BUFFERING_FADE_MS = 250
+private const val BUFFERING_DELAY_MS = 800L
+
 /**
  * Slider in the player palette: a thin track with an optional secondary
  * (buffered) range, set by tapping or dragging anywhere along it.
  * [onValueChange] follows the finger; [onValueChangeFinished] commits.
+ * While [waiting], moving stripes cover the part of the track after the
+ * value, except while it is dragged.
  */
 @Composable
 fun PlayerSlider(
@@ -107,12 +134,21 @@ fun PlayerSlider(
     secondaryValue: Float? = null,
     enabled: Boolean = true,
     valueText: ((Float) -> String)? = null,
+    waiting: Boolean = false,
 ) {
     val palette = LocalPlayerPalette.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var dragValue by remember { mutableStateOf<Float?>(null) }
     val shown = (dragValue ?: value).coerceIn(valueRange)
     val dragging = dragValue != null
+    val stripesAlpha by animateFloatAsState(
+        targetValue = if (waiting && !dragging) 1f else 0f,
+        animationSpec = tween(BUFFERING_FADE_MS, easing = EaseInOut),
+        label = "sliderStripes",
+    )
+    // The stripes only move while they are shown.
+    val stripesShift = if (stripesAlpha > 0f) rememberBufferingShift() else null
+    val stripesClip = remember { Path() }
     val range by rememberUpdatedState(valueRange)
     val change by rememberUpdatedState(onValueChange)
     val finish by rememberUpdatedState(onValueChangeFinished)
@@ -204,6 +240,19 @@ fun PlayerSlider(
                 alpha = alpha,
             )
         }
+        if (stripesShift != null) {
+            drawBufferingStripes(
+                shift = stripesShift.value,
+                alpha = stripesAlpha * alpha,
+                from = x(shown),
+                trackStart = start,
+                trackEnd = end,
+                centerY = centerY,
+                thickness = stroke,
+                rtl = rtl,
+                clip = stripesClip,
+            )
+        }
         if (enabled) {
             val thumb = Offset(x(shown), centerY)
             drawLine(
@@ -218,13 +267,104 @@ fun PlayerSlider(
     }
 }
 
+/**
+ * How far the buffering stripes have moved along their period, from 0 to 1,
+ * once every 0.6s. With animations removed in the system settings, Compose
+ * finishes an infinite transition at once, so the stripes stand still.
+ */
+@Composable
+private fun rememberBufferingShift(): State<Float> =
+    rememberInfiniteTransition(label = "bufferingStripes").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(BUFFERING_CYCLE_MS, easing = LinearEasing)),
+        label = "bufferingShift",
+    )
+
+/**
+ * Draws the buffering stripes over the track from [from], where the played
+ * part ends, to the track's rounded end: bands leaning forward like "/" that
+ * move toward the end of the track, mirrored in right-to-left layouts.
+ * [clip] is reused from frame to frame.
+ */
+private fun DrawScope.drawBufferingStripes(
+    shift: Float,
+    alpha: Float,
+    from: Float,
+    trackStart: Float,
+    trackEnd: Float,
+    centerY: Float,
+    thickness: Float,
+    rtl: Boolean,
+    clip: Path,
+) {
+    val band = BufferingBand.toPx()
+    // A light and a dark band, measured along the track.
+    val period = band * 2f * sqrt(2f)
+    val half = thickness / 2f
+    val left = trackStart - half
+    val right = trackEnd + half
+    clip.reset()
+    clip.addRoundRect(RoundRect(left, centerY - half, right, centerY + half, half, half))
+    clipPath(clip) {
+        clipRect(
+            left = if (rtl) left else from,
+            top = centerY - half,
+            right = if (rtl) from else right,
+            bottom = centerY + half,
+        ) {
+            val middleOfTrack = Offset((left + right) / 2f, centerY)
+            scale(scaleX = if (rtl) -1f else 1f, scaleY = 1f, pivot = middleOfTrack) {
+                // Each band is a line through the middle of the track at 45°,
+                // long enough to reach past its edges.
+                val reach = half + band
+                fun stripe(middle: Float, color: Color) = drawLine(
+                    color = color,
+                    start = Offset(middle - reach, centerY + reach),
+                    end = Offset(middle + reach, centerY - reach),
+                    strokeWidth = band,
+                    alpha = alpha,
+                )
+                var x = left - period + shift * period
+                while (x < right + reach + period) {
+                    stripe(x, BufferingLight)
+                    stripe(x + period / 2f, BufferingDark)
+                    x += period
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Whether this device has waited 800ms for audio while [isWaiting], as the
+ * other players wait before they show it. It turns false with [isWaiting].
+ */
+@Composable
+private fun rememberHasWaited(isWaiting: Boolean): Boolean {
+    var hasWaited by remember { mutableStateOf(false) }
+    LaunchedEffect(isWaiting) {
+        hasWaited = false
+        if (isWaiting) {
+            delay(BUFFERING_DELAY_MS)
+            hasWaited = true
+        }
+    }
+    return hasWaited && isWaiting
+}
+
 /** Seek bar with the elapsed time and the duration below it. */
 @Composable
 fun PlayerProgress(modifier: Modifier = Modifier) {
     val player = LocalAppGraph.current.player
     val palette = LocalPlayerPalette.current
     val progress by player.progress.collectAsStateWithLifecycle()
+    val state by player.state.collectAsStateWithLifecycle()
     var seeking by remember { mutableStateOf<Float?>(null) }
+    // This device's song waits for audio it means to play.
+    val waiting = rememberHasWaited(
+        !state.isRemote && state.current != null && state.isPlaying && state.isLoading,
+    )
     val duration = progress.duration.toFloat()
     val hasDuration = duration > 0f
     val position = seeking
@@ -243,6 +383,7 @@ fun PlayerProgress(modifier: Modifier = Modifier) {
             secondaryValue = progress.buffered.toFloat().takeIf { hasDuration },
             enabled = hasDuration,
             valueText = { formatClock(it.toInt()) },
+            waiting = waiting,
         )
         Row(
             modifier = Modifier
@@ -326,7 +467,8 @@ private fun PlayPauseButton(state: PlayerState, onClick: () -> Unit) {
         label = "playScale",
     )
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    // The action stays the same while a song is buffering.
+    // While a song waits for audio, Pause stays: the full player's seek bar
+    // shows the wait, as on the other players.
     val description = t(if (state.isPlaying) "player.tooltips.pause" else "player.tooltips.play")
     Box(
         modifier = Modifier
@@ -346,11 +488,7 @@ private fun PlayPauseButton(state: PlayerState, onClick: () -> Unit) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        val icon = when {
-            state.isLoading -> PlayIcon.Loading
-            state.isPlaying -> PlayIcon.Pause
-            else -> PlayIcon.Play
-        }
+        val icon = if (state.isPlaying) PlayIcon.Pause else PlayIcon.Play
         AnimatedContent(
             targetState = icon,
             transitionSpec = {
@@ -360,10 +498,6 @@ private fun PlayPauseButton(state: PlayerState, onClick: () -> Unit) {
             label = "playIcon",
         ) { current ->
             when (current) {
-                PlayIcon.Loading -> LoadingIndicator(
-                    modifier = Modifier.size(36.dp),
-                    color = palette.playContent,
-                )
                 PlayIcon.Pause -> Icon(
                     Icons.Rounded.Pause,
                     contentDescription = null,
@@ -381,7 +515,7 @@ private fun PlayPauseButton(state: PlayerState, onClick: () -> Unit) {
     }
 }
 
-private enum class PlayIcon { Loading, Pause, Play }
+private enum class PlayIcon { Pause, Play }
 
 /** Icon button drawn in the player palette. */
 @Composable

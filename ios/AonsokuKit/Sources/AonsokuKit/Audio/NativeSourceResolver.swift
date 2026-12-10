@@ -14,6 +14,7 @@ class NativeSourceResolver {
 
     init(
         cacheDirectories: [URL]? = nil,
+        storage: StorageLayout = .current,
         fileManager: FileManager = .default,
         credentialsProvider: @escaping () -> ServerCredentials? = {
             KeychainManager.retrieve()
@@ -30,30 +31,9 @@ class NativeSourceResolver {
         self.estimateContentLengthProvider = estimateContentLengthProvider
         self.now = now
         self.credentialsTTL = credentialsTTL
-        if let cacheDirectories {
-            self.cacheDirectories = cacheDirectories
-            return
-        }
-        var dirs: [URL] = []
-
-        let appSupport = fileManager.urls(
-            for: .applicationSupportDirectory, in: .userDomainMask
-        ).first!
-        dirs.append(
-            appSupport
-                .appendingPathComponent("Aonsoku", isDirectory: true)
-                .appendingPathComponent("AudioCache", isDirectory: true)
-        )
-
-        if let documents = fileManager.urls(
-            for: .documentDirectory, in: .userDomainMask
-        ).first {
-            dirs.append(
-                documents.appendingPathComponent("AudioCache", isDirectory: true)
-            )
-        }
-
-        self.cacheDirectories = dirs
+        // The default lookup list belongs to the platform layout: on a Mac it
+        // is the app's own directory only, never the Electron app's.
+        self.cacheDirectories = cacheDirectories ?? storage.audioLookupDirectories
     }
 
     func invalidateCredentialsCache() {
@@ -161,7 +141,12 @@ class NativeSourceResolver {
         )
         let baseString = "\(baseUrl)/rest/stream"
         guard var components = URLComponents(string: baseString) else { return nil }
-        components.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // A dictionary lists its keys in a different order in every instance.
+        // The same song must resolve to the same URL, or the next item the
+        // player has already buffered is dropped and requested again.
+        components.queryItems = params
+            .sorted { $0.key < $1.key }
+            .map { URLQueryItem(name: $0.key, value: $0.value) }
         components.percentEncodedQuery = components.percentEncodedQuery?
             .replacingOccurrences(of: "+", with: "%2B")
         return components.url

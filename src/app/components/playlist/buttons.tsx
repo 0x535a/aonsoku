@@ -1,7 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { Actions } from "@/app/components/actions";
+import { useOptions } from "@/app/hooks/use-options";
 import { usePlayerActions } from "@/store/player.store";
-import { PlaylistWithEntries } from "@/types/responses/playlist";
+import {
+  FAVORITES_PLAYLIST_ID,
+  PlaylistWithEntries,
+} from "@/types/responses/playlist";
 import { PlaylistOptions } from "./options";
 
 interface PlaylistButtonsProps {
@@ -11,6 +15,7 @@ interface PlaylistButtonsProps {
 export function PlaylistButtons({ playlist }: PlaylistButtonsProps) {
   const { t } = useTranslation();
   const { setSongList } = usePlayerActions();
+  const { playPlaylist } = useOptions();
 
   const buttonsTooltips = {
     play: t("playlist.buttons.play", { name: playlist.name }),
@@ -25,13 +30,15 @@ export function PlaylistButtons({ playlist }: PlaylistButtonsProps) {
         onClick={() =>
           setSongList(
             playlist.entry,
-            0,
+            undefined,
             true,
-            { playlistId: playlist.id },
+            playlist.id === FAVORITES_PLAYLIST_ID
+              ? undefined
+              : { playlistId: playlist.id },
             playlist.name,
           )
         }
-        disabled={!playlist.entry}
+        disabled={!playlist.entry?.length}
       >
         <Actions.ShuffleIcon />
       </Actions.Button>
@@ -40,16 +47,8 @@ export function PlaylistButtons({ playlist }: PlaylistButtonsProps) {
         tooltip={buttonsTooltips.play}
         buttonStyle="primary"
         className="md:order-first"
-        onClick={() =>
-          setSongList(
-            playlist.entry,
-            0,
-            false,
-            { playlistId: playlist.id },
-            playlist.name,
-          )
-        }
-        disabled={!playlist.entry}
+        onClick={() => playPlaylist(playlist)}
+        disabled={!playlist.entry?.length}
       >
         <Actions.PlayIcon />
       </Actions.Button>
@@ -59,8 +58,8 @@ export function PlaylistButtons({ playlist }: PlaylistButtonsProps) {
         options={
           <PlaylistOptions
             playlist={playlist}
-            disablePlayNext={!playlist.entry}
-            disableAddLast={!playlist.entry}
+            disablePlayNext={!playlist.entry?.length}
+            disableAddLast={!playlist.entry?.length}
           />
         }
       />

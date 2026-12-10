@@ -14,7 +14,7 @@ struct GenresView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            ScrollView {
+            AppPageScroll {
                 TileGrid(minimumWidth: 160) {
                     WithPerceptionTracking {
                         ForEach(filtered) { genre in
@@ -27,6 +27,7 @@ struct GenresView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 24)
             }
+            .padSidebarPageHeading(t("table.columns.genres"), keepsTitle: true)
             .loadStates(phase, isEmpty: genres.isEmpty) {
                 Task { await load() }
             } empty: {
@@ -41,10 +42,9 @@ struct GenresView: View {
             }
             .offlineBanner()
             .themedBackground()
-            .navigationTitle(t("table.columns.genres"))
-            .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $searchText, prompt: Text(t("album.list.genre.search")))
-            .refreshable { await load() }
+            .padListNavigationChrome(t("table.columns.genres"))
+            .appFilterField(text: $searchText, prompt: t("album.list.genre.search"))
+            .appRefreshable { await load() }
             .task {
                 guard phase == .idle else { return }
                 await load()
@@ -90,7 +90,7 @@ struct GenreLink: View {
 
     var body: some View {
         WithPerceptionTracking {
-            NavigationLink(value: AppRoute.albums(.byGenre(genre.name))) {
+            AppNavigationLink(route: .albums(AlbumListQuery(filter: .byGenre(genre.name)))) {
                 GenreTile(genre: genre)
             }
             .buttonStyle(.pressable)
@@ -140,7 +140,6 @@ struct GenreTile: View {
                             if genre.albumCount > 0 {
                                 Text(t("artist.info.albumsCount", count: genre.albumCount))
                                     .font(.caption)
-                                    .opacity(0.8)
                                     .lineLimit(1)
                             }
                         }

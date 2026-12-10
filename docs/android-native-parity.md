@@ -3,9 +3,7 @@
 The native app in `android/` replaces the Capacitor Android host. It was built
 to the behavior of the web app as it ran inside that host, page by page and
 setting by setting. This note records where the native app deliberately
-differs, what it adds, and what can only be checked on a device. The JVM smoke
-journeys in `android/app/src/test/.../smoke/AppSmokeTest.kt` exercise every
-screen listed below against fake servers.
+differs, what it adds, and what can only be checked on a device.
 
 ## Covered
 
@@ -23,7 +21,9 @@ screen listed below against fake servers.
   go to artist or album, and song info.
 - **Player**: mini player; full player with the playing view, lyrics, the
   per-song lyrics page, and the queue; sleep timer, color intensity, like,
-  shuffle, repeat, volume, and ReplayGain.
+  shuffle, repeat, volume, and ReplayGain. While a song waits for audio,
+  Pause stays and, after 800ms, moving stripes cover the rest of the full
+  player's seek bar.
 - **Lyrics**: source priority, LRCLIB, a custom lyrics server, per-song
   choices and offsets, translations and romanization, and dots during long
   pauses.
@@ -44,10 +44,15 @@ screen listed below against fake servers.
 - **Clearing a cache** asks first.
 - **Downloads** run in the app process without a foreground service. They stop
   with the process, and the user's own downloads resume at the next start.
-- **Library caching** cannot be switched off: every list reads the Room
+- **Library caching** cannot be switched off: every list reads the core's
   library.
-- **Audio files the Capacitor app left without an index row** are adopted as
-  explicit downloads, the one kind that is never removed automatically.
+- **Audio files the earlier native versions kept** (in the legacy audio cache,
+  including those the Capacitor app left without an index row, adopted as
+  explicit downloads) stay playable, listed and removable, but nothing new is
+  downloaded into them; new downloads are the core's, and the user's unfinished
+  legacy downloads are queued there on the first start.
+- **Scrobbles** the old engine had not submitted when the app was updated are
+  dropped; the core scrobbles from then on.
 - **Settings without meaning on a phone** are left out: automatic fullscreen,
   pointer cursors, and browser picture-in-picture.
 - **History sync** over the coordination server is not implemented. The web
@@ -58,6 +63,10 @@ screen listed below against fake servers.
   picker is not connected to it.
 - **Release builds** are shrunk with R8, so a release build can behave
   differently from a debug build where reflection is involved.
+- **The system's media controls** on Android 13 and later show the system's
+  own loading spinner while playback waits for audio, where the browser's
+  controls and iOS keep Pause. Android draws them from the media session's
+  `STATE_BUFFERING`, and the app leaves that look to the platform.
 
 These match the web app on purpose, although they may look like gaps: while
 another device is controlled, queue rows cannot be reordered or removed and
@@ -85,7 +94,20 @@ cross-device use.
 - The notification tap, the volume keys in the player, and predictive back
   (Android 14 and later).
 - Scrolling and lyric blur performance (blur needs Android 12 or later).
+- Waiting for audio on a slow connection: Pause in both players, Pause in
+  the notification up to Android 12 and the system's loading spinner in the
+  notification and on the lock screen from Android 13, the stripes on the
+  seek bar, their standstill with animations removed, and a lock screen
+  clock that stops until audio plays. A device controlling this one shows
+  Pause meanwhile, and its clock stands still. While this device controls
+  another one that waits, its notification and lock screen show the same as
+  for its own waiting.
 - Downloads and smart downloads against a real server, on Wi-Fi and on a
-  metered connection.
+  metered connection, and that files downloaded by an earlier version still
+  play offline, show in the cache manager and can be removed.
+- Updating over a build that has a saved queue: it comes back once through the
+  core, a saved cross-device registration is imported once, and radio, the
+  notification and the lock screen controls still work for songs, radio and a
+  controlled device.
 - Cross-device playback with a coordination server and a second client.
 - A release build, which is shrunk with R8.

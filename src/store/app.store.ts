@@ -45,6 +45,11 @@ const HIDE_RADIOS_SECTION = configSource.HIDE_RADIOS_SECTION as
   | undefined;
 const SERVER_TYPE = configSource.SERVER_TYPE as string | undefined;
 
+async function endCoordinationSession(): Promise<void> {
+  const { useCoordinationStore } = await import("@/coordination/store");
+  await useCoordinationStore.getState().endSession();
+}
+
 async function getServerInfoWithOverride(
   url: string,
   fallbackServerType = "subsonic",
@@ -255,6 +260,30 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 state.pages.artistsPageViewType = type;
               });
             },
+            albumsPageViewType: "grid",
+            setAlbumsPageViewType: (type) => {
+              set((state) => {
+                state.pages.albumsPageViewType = type;
+              });
+            },
+            playlistsPageViewType: null,
+            setPlaylistsPageViewType: (type) => {
+              set((state) => {
+                state.pages.playlistsPageViewType = type;
+              });
+            },
+            libraryOrder: [],
+            setLibraryOrder: (order) => {
+              set((state) => {
+                state.pages.libraryOrder = order;
+              });
+            },
+            hiddenLibraryCategories: [],
+            setHiddenLibraryCategories: (ids) => {
+              set((state) => {
+                state.pages.hiddenLibraryCategories = ids;
+              });
+            },
           },
           desktop: {
             data: {
@@ -297,7 +326,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 state.settings.openDialog = value;
               });
             },
-            currentPage: "appearance",
+            currentPage: "general",
             setCurrentPage: (page) => {
               set((state) => {
                 state.settings.currentPage = page;
@@ -349,10 +378,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
               }
 
               if (isNativeBridgeAvailable()) {
-                const { useCoordinationStore } = await import(
-                  "@/coordination/store"
-                );
-                await useCoordinationStore.getState().endSession();
+                await endCoordinationSession();
                 const result = await getNativeBridge().login({
                   url: primaryUrl,
                   fallbackUrl: normalizedFallbackUrl || undefined,
@@ -404,10 +430,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 );
 
                 if (canConnect) {
-                  const { useCoordinationStore } = await import(
-                    "@/coordination/store"
-                  );
-                  await useCoordinationStore.getState().endSession();
+                  await endCoordinationSession();
                   const serverInfo =
                     await getServerInfoWithOverride(primaryUrl);
 
@@ -476,10 +499,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
               const changedAccountServer =
                 normalizedPrimaryUrl !== previousPrimary;
               if (changedAccountServer) {
-                const { useCoordinationStore } = await import(
-                  "@/coordination/store"
-                );
-                await useCoordinationStore.getState().endSession();
+                await endCoordinationSession();
                 if (isNativeBridgeAvailable())
                   await getNativeBridge().clearCredentials();
               }
@@ -553,10 +573,7 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
               return true;
             },
             removeConfig: async () => {
-              const { useCoordinationStore } = await import(
-                "@/coordination/store"
-              );
-              await useCoordinationStore.getState().endSession();
+              await endCoordinationSession();
               if (isNativeBridgeAvailable()) {
                 await getNativeBridge().clearCredentials();
               }
@@ -578,6 +595,10 @@ export const useAppStore = createWithEqualityFn<IAppContext>()(
                 state.pages.showInfoPanel = true;
                 state.pages.hideRadiosSection = HIDE_RADIOS_SECTION ?? true;
                 state.pages.artistsPageViewType = "table";
+                state.pages.albumsPageViewType = "grid";
+                state.pages.playlistsPageViewType = null;
+                state.pages.libraryOrder = [];
+                state.pages.hiddenLibraryCategories = [];
               });
               await markAccountReset();
             },
@@ -720,6 +741,32 @@ export const useAppDesktopActions = () =>
 export const useAppActions = () => useAppStore((state) => state.actions);
 export const useAppUpdate = () => useAppStore((state) => state.update);
 export const useAppSettings = () => useAppStore((state) => state.settings);
+/** Albums show as tiles or rows, like the native apps' album pages. */
+export const useAppAlbumsViewType = () =>
+  useAppStore((state) => {
+    const { albumsPageViewType, setAlbumsPageViewType } = state.pages;
+
+    return {
+      albumsPageViewType,
+      setAlbumsPageViewType,
+      isListView: albumsPageViewType === "table",
+    };
+  });
+/**
+ * Playlists show as tiles or rows. Until the user picks one, a wide page shows
+ * tiles and a phone rows, as the native apps do.
+ */
+export const useAppPlaylistsViewType = (isMobile: boolean) =>
+  useAppStore((state) => {
+    const { playlistsPageViewType, setPlaylistsPageViewType } = state.pages;
+    const viewType = playlistsPageViewType ?? (isMobile ? "table" : "grid");
+
+    return {
+      playlistsPageViewType: viewType,
+      setPlaylistsPageViewType,
+      isListView: viewType === "table",
+    };
+  });
 export const useAppArtistsViewType = () =>
   useAppStore((state) => {
     const { artistsPageViewType, setArtistsPageViewType } = state.pages;

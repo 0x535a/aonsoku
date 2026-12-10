@@ -1,4 +1,3 @@
-import { hasTauriBridge } from "@/utils/desktop";
 import { audioUrlResolver } from "../audio-url-resolver";
 import { cacheIndexAdapter } from "../cache-index-adapter";
 import { cacheStorage } from "../cache-storage";
@@ -62,7 +61,7 @@ export const audioSourceResolver = new CacheAudioSourceResolver({
   nativeFileResolver: dynamicNativeCacheAdapter,
   isNativeCacheAvailable: isNativeCacheAdapterAvailable,
   blobUrls: browserBlobUrls,
-  preferStreamOverBlob: hasTauriBridge(),
+  preferStreamOverBlob: false,
 });
 
 export function resolveCachedAudioSource(

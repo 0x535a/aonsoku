@@ -1,33 +1,54 @@
 package github.realtvop.aonsoku
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.staticCompositionLocalOf
 import github.realtvop.aonsoku.actions.LibraryActions
+import github.realtvop.aonsoku.data.AlbumTrackCovers
 import github.realtvop.aonsoku.data.HomeCache
 import github.realtvop.aonsoku.data.LibraryChange
 import github.realtvop.aonsoku.data.LibraryRepository
 import github.realtvop.aonsoku.data.LibrarySyncCoordinator
 import github.realtvop.aonsoku.data.NetworkMonitor
-import github.realtvop.aonsoku.data.api.SubsonicApi
+import github.realtvop.aonsoku.data.api.ApiException
+import github.realtvop.aonsoku.data.companion.CompanionRepository
+import github.realtvop.aonsoku.data.companion.CompanionStationPlayer
+import github.realtvop.aonsoku.data.runSuspendCatching
 import github.realtvop.aonsoku.data.coordination.CoordinationManager
+import github.realtvop.aonsoku.data.coordination.DeviceSnapshot
+import github.realtvop.aonsoku.data.coordination.COORDINATION_CAPABILITIES
 import github.realtvop.aonsoku.data.image.ArtworkStore
+import github.realtvop.aonsoku.data.lyrics.CoreLyricsHostAdapter
 import github.realtvop.aonsoku.data.lyrics.LyricsRepository
-import github.realtvop.aonsoku.data.lyrics.LyricsSources
 import github.realtvop.aonsoku.data.lyrics.LyricsStore
 import github.realtvop.aonsoku.data.offline.OfflineManager
 import github.realtvop.aonsoku.i18n.I18n
 import github.realtvop.aonsoku.i18n.Translations
 import github.realtvop.aonsoku.player.PlayerController
 import github.realtvop.aonsoku.plugins.AppServices
-import github.realtvop.aonsoku.plugins.coordination.CoordinationRuntime
+import github.realtvop.aonsoku.plugins.coordination.LegacyCoordinationRegistration
+import github.realtvop.aonsoku.sdk.generated.CoreRpcClient
+import github.realtvop.aonsoku.sdk.generated.AccountScope
+import github.realtvop.aonsoku.sdk.generated.CoordinationConnectInput
+import github.realtvop.aonsoku.sdk.generated.HostNowPlayingInfo
+import github.realtvop.aonsoku.sdk.generated.HostSystemMediaCommand
+import github.realtvop.aonsoku.plugins.core.CoreHostPlatform
+import github.realtvop.aonsoku.plugins.core.CoreRuntimeBridge
+import org.json.JSONObject
 import github.realtvop.aonsoku.session.SessionManager
 import github.realtvop.aonsoku.session.SessionState
 import github.realtvop.aonsoku.settings.SettingsRepository
 import github.realtvop.aonsoku.ui.components.Toaster
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -39,63 +60,111 @@ import java.util.concurrent.TimeUnit
 class AppGraph(
     val application: Application,
     /** Where LRCLIB is asked for lyrics; tests point it at a server of their own. */
-    lrcLibUrl: String = LyricsSources.LRCLIB_URL,
+    lrcLibUrl: String = LyricsRepository.LRCLIB_URL,
+    private val corePlatform: CoreHostPlatform? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val services: AppServices = AppServices.getInstance(application)
     val settings = SettingsRepository(services.preferences, scope)
     private var needsServerRestart = false
-    val session: SessionManager = SessionManager(services.authentication, settings) {
-        clearAccountData()
-        coordination.forgetRegistration()
-        needsServerRestart = true
+    private val lyricsHost = CoreLyricsHostAdapter(
+        library = services.library,
+        settings = settings,
+        owner = ::lyricsOwner,
+        store = LyricsStore(
+            choices = File(application.filesDir, "lyrics"),
+            cache = File(application.cacheDir, "lyrics"),
+        ),
+    )
+
+    internal suspend fun coreBridge(): CoreRuntimeBridge = (
+        corePlatform?.let { services.coreBridge(lyricsHost, platform = it) } ?: services.coreBridge(lyricsHost)
+    ).also { bridge ->
+        bridge.observeSubsonicTransportFailures {
+            scope.launch {
+                if (session.admittedBridge === bridge) network.markServerUnreachable()
+            }
+        }
     }
+
+    private fun accountBridge() = session.admittedBridge ?: throw ApiException.NotSignedIn()
+
+    internal suspend fun accountClient(): CoreRpcClient = accountBridge().client
+
+    val session = SessionManager(
+        authentication = services.authentication,
+        preferences = services.preferences,
+        settings = settings,
+        scope = scope,
+        bridge = ::coreBridge,
+        stageLegacyLibrary = services::stageLegacyCoreLibrary,
+        hasLegacyLibrary = {
+            settings.current.pinnedHome.isNotEmpty() ||
+                services.preferences.getQueueState() != null ||
+                services.preferences.getPlayHistory(1).isNotEmpty() ||
+                services.library.hasLegacyAccountData()
+        },
+        shutdownBridge = { services.shutdownCoreBridge() },
+        resetUnreadableCoreData = services::resetUnreadableCoreData,
+        audioCache = services.audioCache,
+        clearAccountData = ::clearAccountData,
+        stopAccountServices = ::stopSessionServices,
+    )
+    private fun lyricsOwner() = session.accountRevision()
+
     val toaster = Toaster()
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
-    val network = NetworkMonitor(application, scope) { session.isServerReachable() }
-    val api = SubsonicApi(
-        credentials = { session.credentials },
-        client = httpClient,
-        onUnreachable = network::markServerUnreachable,
+    val network = NetworkMonitor(application, scope) {
+        session.credentials != null && session.isServerReachable()
+    }
+
+    /** The optional Companion Server; its connection belongs to the device, not to the account. */
+    val companion = CompanionRepository(
+        client = { accountClient().rpcCompanion },
+        bridge = { accountBridge() },
+        http = httpClient,
+        scope = scope,
     )
-    val artwork = ArtworkStore(services.library, network, scope)
-    val library = LibraryRepository(api, services.library, network)
-    val homeCache = HomeCache(services.preferences)
+    val artwork = ArtworkStore(services.library, network, scope, previewArtwork = companion::previewArtwork)
+
+    /** Albums of the account whose songs keep their own covers. */
+    val trackCovers = AlbumTrackCovers(client = ::accountClient, scope = scope)
+    val library = LibraryRepository(
+        core = ::accountClient, network = network,
+        hasSynced = { settings.current.cache.lastSyncedAt != null },
+        favoritePlaylistTitle = { strings().t("favorites.playlistTitle") },
+    )
+    val homeCache = HomeCache(services.preferences) { accountClient().library }
     val lyrics = LyricsRepository(
-        api = api,
-        library = services.library,
+        admittedClient = { session.admittedBridge?.client?.lyrics },
+        owner = ::lyricsOwner,
         songs = library,
         settings = settings,
         network = network,
-        store = LyricsStore(
-            choices = File(application.filesDir, "lyrics"),
-            cache = File(application.cacheDir, "lyrics"),
-        ),
-        sources = LyricsSources(
-            client = httpClient,
-            clientName = "SZ Music v${BuildConfig.APP_VERSION} (${BuildConfig.REPOSITORY_URL})",
-            lrcLibUrl = lrcLibUrl,
-        ),
-        serverType = { session.credentials?.serverType },
+        host = lyricsHost,
+        credentials = { session.credentials },
+        lrcLibUrl = lrcLibUrl,
     )
     val offline = OfflineManager(
         cache = services.audioCache,
         library = services.library,
         repository = library,
         settings = settings,
+        trackCoverAlbumIds = trackCovers.albumIds,
         network = network,
         artwork = artwork,
         lyrics = lyrics,
         toaster = toaster,
         strings = ::strings,
         scope = scope,
+        offline = { accountClient().offline },
     )
     val sync = LibrarySyncCoordinator(
-        library = services.library,
+        core = { accountClient().sync },
         network = network,
         settings = settings,
         scope = scope,
@@ -112,6 +181,8 @@ class AppGraph(
         preferences = services.preferences,
         toaster = toaster,
         strings = ::strings,
+        client = ::accountClient,
+        trackCoverAlbumIds = trackCovers.albumIds,
     )
     val actions = LibraryActions(
         scope = scope,
@@ -121,16 +192,21 @@ class AppGraph(
         toaster = toaster,
         strings = ::strings,
     )
+
+    /** A Companion station playing on this device. */
+    val companionStation = CompanionStationPlayer(
+        companion = companion,
+        player = player,
+        toaster = toaster,
+        strings = ::strings,
+        scope = scope,
+    )
     val coordination = CoordinationManager(
         context = application,
-        runtime = CoordinationRuntime.getInstance(application),
-        client = httpClient,
-        credentials = { session.credentials },
-        accountKey = {
-            session.credentials?.let {
-                "${settings.current.server.primaryUrl.ifEmpty { it.serverUrl }.trimEnd('/')}\u001f${it.username}"
-            }
-        },
+        bridge = ::accountBridge,
+        importLegacy = ::importLegacyCoordination,
+        retireLegacy = ::retireLegacyCoordination,
+        showSystemMedia = ::projectRemoteMedia,
         player = player,
         network = network,
         toaster = toaster,
@@ -141,16 +217,40 @@ class AppGraph(
     /** Strings for the current language, for code that runs outside composition. */
     fun strings(): Translations = I18n.load(application, settings.current.language)
 
-    /**
-     * Loads what the first frame depends on (theme, language, session). Both
-     * reads are local and short, and the splash screen covers them.
-     */
+    init {
+        // The notification and media session load preview covers with the
+        // device's Companion connection, never from the Subsonic server.
+        services.companionPreviewArtwork = companion::previewArtwork
+    }
+
+    private val _initialized = MutableStateFlow(false)
+    val initialized = _initialized.asStateFlow()
+
+    /** Holds the splash for settings, the account and its local Home and playback state. */
     fun initialize() {
-        runBlocking(Dispatchers.IO) {
-            settings.load()
-            session.restore()
+        scope.launch {
+            try {
+                settings.load()
+                session.restore()
+                homeAccountKey()?.let { homeCache.prime(it) }
+                if (session.state.value is SessionState.SignedIn) {
+                    player.primePlayback()
+                    startSession()
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("AppGraph", "Core session restore failed", error)
+            } finally {
+                _initialized.value = true
+            }
         }
-        if (session.state.value is SessionState.SignedIn) startSession()
+    }
+
+    internal fun homeAccountKey(): String? {
+        val credentials = session.credentials ?: return null
+        val server = settings.current.server.primaryUrl.ifEmpty { credentials.serverUrl }
+        return "${server.length}:$server${credentials.username}"
     }
 
     /** Starts everything that only runs while signed in. */
@@ -159,9 +259,11 @@ class AppGraph(
         network.start()
         network.scheduleCheck(0)
         sync.onSessionStarted()
+        trackCovers.start()
         offline.start()
         player.connect()
         coordination.start()
+        companion.start()
     }
 
     /** The session moved to another address of the server: look at it afresh. */
@@ -184,21 +286,106 @@ class AppGraph(
     }
 
     /** Ends the session and drops everything tied to the signed-in account. */
-    suspend fun signOut() {
-        clearAccountData()
-        session.logout()
+    suspend fun signOut() = session.logout()
+
+    private var remoteMediaJob: Job? = null
+
+    private suspend fun projectRemoteMedia(
+        entry: DeviceSnapshot?,
+        route: (HostSystemMediaCommand) -> Unit,
+    ) {
+        remoteMediaJob?.cancel()
+        remoteMediaJob = null
+        if (entry == null) {
+            services.projectCoreRemoteMedia(null, route)
+            return
+        }
+        val snapshot = entry.snapshot
+        // The remote snapshot names the song by ID. Watch its metadata as
+        // the player resolves it from the library or server.
+        remoteMediaJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            player.state
+                .mapNotNull { state -> state.current?.takeIf { state.remoteDevice != null && it.id == snapshot.songId } }
+                .distinctUntilChanged()
+                .collect { song ->
+                    services.projectCoreRemoteMedia(
+                        HostNowPlayingInfo(
+                            album = song.album, artist = song.artist,
+                            artworkUrl = song.coverArtId?.takeIf { it.isNotBlank() }?.let {
+                                "aonsoku-media://getCoverArt?id=${android.net.Uri.encode(it)}&size=800"
+                            },
+                            canNext = true, canPause = true, canPlay = true, canPrevious = true, canSeek = true,
+                            durationSec = snapshot.durationSeconds, isPlaying = snapshot.isPlaying,
+                            playbackRate = if (snapshot.isPlaying && !snapshot.isWaiting) 1.0 else 0.0,
+                            positionSec = entry.progressAt(SystemClock.elapsedRealtime()), songId = snapshot.songId,
+                            title = song.title,
+                        ), route,
+                    )
+                }
+        }
+    }
+
+    private suspend fun importLegacyCoordination(runtime: CoreRuntimeBridge, account: AccountScope): CoordinationConnectInput? {
+        val prefs = application.getSharedPreferences("coordination_account_owner", 0)
+        val owner = "${account.primaryServerUrl.trimEnd('/')}\u001f${account.username}"
+        if (prefs.getString("owner", null) != owner) return null
+        val legacy = LegacyCoordinationRegistration(application)
+        val config = legacy.loadConfig() ?: return null
+        val tokens = legacy.loadTokens() ?: return null
+        val server = CoordinationManager.canonicalAddress(config.first) ?: return null
+        val identity = CoordinationManager.canonicalAddress(config.second) ?: return null
+        val parts = mutableListOf(server, account.primaryServerUrl, account.username)
+        if (identity != account.primaryServerUrl) parts += identity
+        runtime.seedCoordinationRegistration(
+            CoordinationManager.accountParts(*parts.toTypedArray()),
+            JSONObject().put("deviceId", tokens.deviceId).put("accountId", tokens.accountId)
+                .put("accessToken", tokens.accessToken).put("refreshToken", tokens.refreshToken)
+                .put("expiresAt", tokens.accessTokenExpiresAt).toString(),
+        )
+        return CoordinationConnectInput(
+            capabilities = COORDINATION_CAPABILITIES.toLong(), clientVersion = BuildConfig.APP_VERSION,
+            deviceName = coordination.defaultDeviceName(), identityUrl = identity, platform = CoordinationManager.PLATFORM,
+            serverUrl = server,
+        )
+    }
+
+    private fun retireLegacyCoordination(account: AccountScope) {
+        val prefs = application.getSharedPreferences("coordination_account_owner", 0)
+        val owner = "${account.primaryServerUrl.trimEnd('/')}\u001f${account.username}"
+        if (prefs.getString("owner", null) == owner) clearLegacyCoordination()
+    }
+
+    private fun clearLegacyCoordination() {
+        val prefs = application.getSharedPreferences("coordination_account_owner", 0)
+        val legacy = LegacyCoordinationRegistration(application)
+        legacy.clear()
+        check(prefs.edit().remove("owner").commit())
+    }
+
+    private suspend fun stopSessionServices() {
+        needsServerRestart = true
+        lyrics.stopAccount()
+        sync.onSessionEnded()
+        coordination.end()
+        trackCovers.stop()
+        offline.stop()
+        companionStation.stop()
+        companion.reset()
+        player.shutdown()
     }
 
     private suspend fun clearAccountData() {
-        coordination.end()
-        player.shutdown()
-        sync.onSessionEnded()
+        needsServerRestart = true
+        network.clearReachability()
+        clearLegacyCoordination()
+        player.clearPlayHistory()
+        library.resetAccount()
         artwork.reset()
         offline.end()
         homeCache.clear()
         services.library.clearLibraryData()
         lyrics.clearAccount()
-        settings.update {
+        settings.updateAndPersist {
             it.copy(pinnedHome = emptyList(), cache = it.cache.copy(lastSyncedAt = null))
         }
     }

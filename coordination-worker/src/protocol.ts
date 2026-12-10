@@ -13,6 +13,7 @@ export const CoordinationCapability = {
   OBSERVE: 1 << 1,
   CONTROL: 1 << 2,
   HANDOFF: 1 << 3,
+  PREFERENCES: 1 << 4,
 } as const;
 
 export type CoordinationCapabilities = number;
@@ -44,6 +45,8 @@ export interface PlaybackSnapshot {
   progressSeconds: number;
   durationSeconds: number;
   isPlaying: boolean;
+  /** Meant to play but waiting for audio; older clients leave it out. */
+  isWaiting?: boolean;
   sampledAt: number;
   contextQueue: string[];
   contextIndex: number | null;
@@ -167,6 +170,8 @@ export type Payload =
   | { type: "heartbeat" }
   | { type: "heartbeat_ack"; serverTime: number }
   | { type: "devices_changed"; devices: DeviceDto[] }
+  | { type: "withdraw_snapshot" }
+  | { type: "snapshot_withdrawn"; deviceId: DeviceId }
   | {
       type: "snapshot";
       sessionId: SessionId;
@@ -225,6 +230,23 @@ export type Payload =
       snapshot: PlaybackSnapshot;
     }
   | {
+      type: "handoff_status_request";
+      transactionId: string;
+      sourceSessionId?: SessionId;
+      sourceGeneration?: SessionGeneration;
+    }
+  | {
+      type: "handoff_relinquish_pending";
+      transactionId: string;
+      deadline: number;
+    }
+  | {
+      type: "handoff_relinquished";
+      transactionId: string;
+      newGeneration: SessionGeneration;
+      transferredToDevice: DeviceId;
+    }
+  | {
       type: "handoff_committed";
       transactionId: string;
       newGeneration: SessionGeneration;
@@ -235,7 +257,12 @@ export type Payload =
       transactionId: string;
       code: CoordinationErrorCode;
     }
-  | { type: "error"; code: CoordinationErrorCode; reason: string }
+  | {
+      type: "error";
+      code: CoordinationErrorCode;
+      reason: string;
+      requestId?: string;
+    }
   | { type: "capability_disabled"; feature: string }
   | {
       type: "session_superseded";
@@ -247,7 +274,14 @@ export type Payload =
       targetDeviceId: DeviceId;
     }
   | { type: "control_session_end" }
-  | { type: "request_snapshots" };
+  | { type: "request_snapshots" }
+  // Server -> client only, to sockets that negotiated PREFERENCES, after
+  // another device wrote account preferences.
+  | {
+      type: "preferences_changed";
+      latestRevision: Revision;
+      namespaces: string[];
+    };
 
 export type CommandResult =
   | { status: "ok" }
@@ -387,4 +421,53 @@ export interface LegacyImportRequest {
 export interface LegacyImportResponse {
   mergedSongIds: string[];
   isFirstDevice: boolean;
+}
+
+// Account preferences: (namespace, key) -> JSON value, last writer wins by
+// (updatedAt, operationId). A null value is a tombstone. Mirrored from
+// packages/core/src/coordination/preferences.ts.
+export interface PreferenceEntry {
+  namespace: string;
+  key: string;
+  /** Any JSON value; null marks a removed key. */
+  value: unknown;
+  /** Milliseconds since the Unix epoch. */
+  updatedAt: number;
+  operationId: string;
+  revision: Revision;
+}
+
+/** `GET /v1/preferences?namespace=&after_revision=&limit=` */
+export interface PreferencePullResponse {
+  entries: PreferenceEntry[];
+  /** The account's latest revision across every namespace. */
+  latestRevision: Revision;
+  hasMore: boolean;
+}
+
+export interface PreferenceOperationInput {
+  operationId: string;
+  namespace: string;
+  key: string;
+  /** Any JSON value; missing or null removes the key. */
+  value?: unknown;
+  updatedAt: number;
+}
+
+/** `POST /v1/preferences` body. */
+export interface PreferencePushRequest {
+  operations: PreferenceOperationInput[];
+}
+
+export interface PreferencePushResult {
+  operationId: string;
+  accepted: boolean;
+  error: "stale" | "limit_exceeded" | null;
+  /** The entry the server holds for the key after the operation, if any. */
+  entry: PreferenceEntry | null;
+}
+
+export interface PreferencePushResponse {
+  results: PreferencePushResult[];
+  latestRevision: Revision;
 }

@@ -6,13 +6,18 @@ import {
   useState,
 } from "react";
 import { LazyLoadImage } from "react-lazy-load-image-component";
+import { FavoritesArtwork } from "@/app/components/playlist/favorites-artwork";
+import { isCompanionPreviewId } from "@/companion/preview-song";
+import { cn } from "@/lib/utils";
 import { cacheManager } from "@/service/cache";
 import { useIsOfflineMode } from "@/store/cache.store";
 import { useCoverCacheVersion } from "@/store/cache-index.store";
 import { CoverArt } from "@/types/coverArtType";
+import { FAVORITES_PLAYLIST_ID } from "@/types/responses/playlist";
 import {
   resolveCacheKeys,
   useCoverArtUrlFromSongPreference,
+  useSongUsesAlbumCover,
 } from "@/utils/coverArt";
 import { DefaultCoverArt } from "./default-cover-art";
 
@@ -62,6 +67,30 @@ export async function selectCachedCoverUrl(
   );
 }
 
+/**
+ * The cache keys for a cover. They follow the song's effective cover choice,
+ * so toggling "Always use album covers" or an album's track covers swaps an
+ * already cached image too.
+ */
+function useCoverArtCacheKeys(
+  coverArtId: string | undefined,
+  coverArtType: CoverArt | undefined,
+  albumId: string | undefined,
+) {
+  const usesAlbumCover = useSongUsesAlbumCover(
+    coverArtType === "song" ? albumId : undefined,
+  );
+
+  return useMemo(
+    () =>
+      // A Companion preview's artwork loads from the Companion, uncached.
+      isCompanionPreviewId(coverArtId)
+        ? []
+        : resolveCacheKeys(coverArtId, coverArtType, albumId, usesAlbumCover),
+    [coverArtId, coverArtType, albumId, usesAlbumCover],
+  );
+}
+
 function useCoverArtCacheLookup({
   coverArtId,
   coverArtType,
@@ -69,10 +98,7 @@ function useCoverArtCacheLookup({
   cacheArtSize = "700",
   autoCache = true,
 }: UseCoverArtCacheLookupOptions) {
-  const cacheKeys = useMemo(
-    () => resolveCacheKeys(coverArtId, coverArtType, albumId),
-    [coverArtId, coverArtType, albumId],
-  );
+  const cacheKeys = useCoverArtCacheKeys(coverArtId, coverArtType, albumId);
   const primaryCacheKey = cacheKeys[0];
   const isOffline = useIsOfflineMode();
   const cacheVersion = useCoverCacheVersion(cacheKeys);
@@ -212,7 +238,21 @@ interface CachedImageProps extends Omit<LazyLoadImageProps, "src"> {
 
 const COVER_IMAGE_RETRY_DELAYS_MS = [1_000, 4_000, 12_000] as const;
 
-export function CachedImage({
+export function CachedImage(props: CachedImageProps) {
+  if (props.coverArtId === FAVORITES_PLAYLIST_ID) {
+    return (
+      <div
+        className={cn("overflow-hidden", props.className)}
+        style={{ width: props.width, height: props.height }}
+      >
+        <FavoritesArtwork />
+      </div>
+    );
+  }
+  return <ServerCachedImage {...props} />;
+}
+
+function ServerCachedImage({
   coverArtId,
   coverArtType = "album",
   coverArtSize = "300",
@@ -254,10 +294,7 @@ export function CachedImage({
   const rejectedCachedKey = useRef<string | null>(null);
   const cacheRecoveryScope = useRef(0);
 
-  const cacheKeys = useMemo(
-    () => resolveCacheKeys(coverArtId, coverArtType, albumId),
-    [coverArtId, coverArtType, albumId],
-  );
+  const cacheKeys = useCoverArtCacheKeys(coverArtId, coverArtType, albumId);
   const primaryCacheKey = cacheKeys[0];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset local failure state when the effective cover or connectivity changes

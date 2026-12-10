@@ -1,7 +1,7 @@
 {
   "about": {
     "apiVersion": "Versão da API",
-    "buildTime": "Tempo de construção",
+    "buildTime": "Build Time",
     "client": "Cliente",
     "server": "Servidor",
     "toasts": {
@@ -42,12 +42,7 @@
         "recentlyAdded": "Adicionados recentemente",
         "recentlyPlayed": "Reproduzidos recentemente",
         "releaseYear": "Ano de lançamento",
-        "search": "Pesquisa",
-        "label": "Filtro",
-        "year": {
-          "oldest": "Mais antigo primeiro",
-          "newest": "O mais novo primeiro"
-        }
+        "search": "Pesquisa"
       },
       "genre": {
         "label": "Selecione um gênero…",
@@ -64,7 +59,6 @@
     },
     "more": {
       "discography": "Discografia do artista",
-      "genreTitle": "Mais de {{genre}}",
       "listTitle": "Mais deste artista"
     },
     "table": {
@@ -85,6 +79,7 @@
     },
     "recentAlbums": "Álbuns recentes",
     "relatedArtists": "Artistas relacionados",
+    "latestRelease": "Lançamento mais recente",
     "topSongs": "Populares"
   },
   "command": {
@@ -118,6 +113,9 @@
     "notFound": "Não encontrado"
   },
   "favorites": {
+    "playlistTitle": "Músicas favoritas",
+    "noAlbums": "Ainda não há álbuns favoritos",
+    "noArtists": "Ainda não há artistas favoritos",
     "buttons": {
       "play": "Reproduzir {{name}}",
       "shuffle": "Reproduzir {{name}} em ordem aleatória"
@@ -126,8 +124,7 @@
     "headline": "Favoritos",
     "noSongs": "Ainda não há músicas favoritas!",
     "songCount_one": "{{count}} música",
-    "songCount_other": "{{count}} músicas",
-    "songCount_many": "{{count}} músicas"
+    "songCount_other": "{{count}} músicas"
   },
   "fullscreen": {
     "emptyQueue": "Nenhuma música na fila",
@@ -143,9 +140,7 @@
     "switchButton": "Alternar para o Player Grande",
     "selectLyrics": "Configurações de letra",
     "dynamicArtwork": "Capa dinâmica do álbum",
-    "dynamicArtworkInfo": "Utilize vídeos de capa envolventes no leitor em ecrã inteiro. Independente da arte do ecrã de bloqueio.",
-    "queueShuffling": "Reprodução Aleatória",
-    "close": "Fechar"
+    "dynamicArtworkInfo": "Utilize vídeos de capa envolventes no leitor em ecrã inteiro. Independente da arte do ecrã de bloqueio."
   },
   "generic": {
     "beta": "Beta",
@@ -161,17 +156,13 @@
         "list": "Lista",
         "poster": "Cartaz"
       }
-    },
-    "cancel": "Cancelar",
-    "moveUp": "Mover para cima",
-    "moveDown": "Mover para baixo"
+    }
   },
   "home": {
     "explore": "Explorar",
     "mostPlayed": "Mais reproduzidos",
     "recentlyAdded": "Adicionados recentemente",
-    "recentlyPlayed": "Reproduzidos recentemente",
-    "pinned": "Fixado"
+    "recentlyPlayed": "Reproduzidos recentemente"
   },
   "lanControl": {
     "remote": {
@@ -272,8 +263,7 @@
     "about": "Sobre",
     "language": "Linguagem",
     "server": "Servidor",
-    "serverLogout": "Desconectar",
-    "account": "Conta"
+    "serverLogout": "Desconectar"
   },
   "mobile": {
     "access_recommendation": "Por favor, acesse-o a partir de um computador ou tablet.",
@@ -290,7 +280,7 @@
     "disconnected": "Servidor inacessível",
     "metered": "Limitado",
     "meteredTooltip": "Está numa ligação lenta ou limitada. A sincronização em segundo plano e os descarregamentos inteligentes estão pausados — toque num botão de descarregamento para forçar.",
-    "mode": "Off-line",
+    "mode": "Offline",
     "reconnectFailed": "Não foi possível restabelecer a ligação. A continuar em modo offline.",
     "reconnected": "Ligação restabelecida ao servidor",
     "reconnecting": "A restabelecer ligação…",
@@ -322,9 +312,7 @@
     },
     "removeDownload": "Remover descarregamento",
     "removeFromQueue": "Remover da fila",
-    "unlike": "Remover curtida",
-    "pin": "Fixar na página inicial",
-    "unpin": "Libertar da página inicial"
+    "unlike": "Remover curtida"
   },
   "player": {
     "noRadioPlaying": "Nenhum rádio tocando",
@@ -339,7 +327,7 @@
       },
       "next": "Avançar",
       "pause": "Pausar",
-      "play": "Reproduzir",
+      "play": "Play",
       "previous": "Voltar",
       "progress": "Procurar",
       "repeat": {
@@ -356,20 +344,8 @@
       "unstar": "Remover favorito da música atual",
       "volume": {
         "mute": "Mudo",
-        "unmute": "Com som",
-        "label": "Volume"
+        "unmute": "Com som"
       }
-    },
-    "sleepTimer": {
-      "tooltip": "Temporizador",
-      "title": "Temporizador",
-      "endOfTrack": "Fim da faixa atual",
-      "minutes": "{{count}} min",
-      "remaining": "{{time}} restantes",
-      "cancel": "Cancelar cronómetro",
-      "minutes_one": "{{count}} min",
-      "minutes_other": "{{count}} min",
-      "minutes_many": "{{count}} min"
     }
   },
   "playlist": {
@@ -429,7 +405,7 @@
         "nameLength": "O nome da playlist deve conter pelo menos 2 caracteres."
       }
     },
-    "headline": "Lista de reprodução",
+    "headline": "Playlist",
     "noSongList": "Esta playlist não possui nenhuma música!",
     "refresh": "Atualizar playlists",
     "songCount_many": "{{count}} músicas",
@@ -515,147 +491,13 @@
     "status": "Estado"
   },
   "settings": {
-    "crossDevice": {
-      "playback": {
-        "otherDevices": "A reproduzir noutros dispositivos",
-        "showDevices": "Mostrar dispositivos",
-        "fetchingSong": "A carregar música...",
-        "unknownTrack": "Faixa desconhecida",
-        "online": "Online",
-        "offline": "Off-line",
-        "continue": "Continuar",
-        "exitControl": "Sair do controlo remoto",
-        "remoteControl": "Controlo remoto",
-        "relay": "Transferir reprodução",
-        "peerDevice": "dispositivo remoto",
-        "controllingDevice": "Controlando {{name}}",
-        "continueConfirmTitle": "Continuar a reprodução aqui?",
-        "continueConfirmDesc": "Isto substituirá a reprodução local ativa neste dispositivo.",
-        "currentLocal": "A reproduzir neste dispositivo",
-        "thisDevice": "Este dispositivo",
-        "liveDevices": "Dispositivos online",
-        "offlineSnapshots": "Retomar a reprodução de um dispositivo offline",
-        "willContinue": "Continuar de {{name}}"
-      },
-      "connect": "Conectar",
-      "never": "Nunca",
-      "device": {
-        "save": "Guardar",
-        "cancel": "Cancelar",
-        "current": "Dispositivo atual",
-        "lastOnline": "Última vez online {{time}}",
-        "rename": "Renomear",
-        "revoke": "Revogar",
-        "renamed": "Dispositivo renomeado",
-        "revoked": "Dispositivo revogado"
-      },
-      "delete": "Eliminar",
-      "deleteConfirm": {
-        "description": "Esta ação não poderá ser desfeita.",
-        "title": "Apagar todos os dados de coordenação?"
-      },
-      "title": "Entre dispositivos",
-      "description": "Sincronize o histórico e continue a reprodução nos seus dispositivos.",
-      "setup": {
-        "title": "Ligue este dispositivo ao servidor",
-        "description": "Utilize o mesmo servidor de coordenação em todos os dispositivos que pretende manter sincronizados.",
-        "requirement": "As suas credenciais atuais do servidor de música são utilizadas apenas para autorizar este dispositivo."
-      },
-      "serverUrl": {
-        "label": "URL do servidor de coordenação",
-        "info": "URL do seu servidor de coordenação."
-      },
-      "identityUrl": {
-        "label": "URL de identidade",
-        "info": "URL do seu servidor Navidrome/Subsonic."
-      },
-      "deviceName": {
-        "label": "Nome do dispositivo",
-        "info": "Um nome reconhecível para este dispositivo.",
-        "placeholder": "O meu dispositivo"
-      },
-      "retry": "Tentar novamente",
-      "status": "Estado da conexão",
-      "statusInfo": "Este dispositivo permanece disponível para transferência de reprodução enquanto estiver ligado.",
-      "currentDevice": "Dispositivo atual",
-      "disconnectShort": "Desconectar",
-      "connectionState": {
-        "label": "Estado da conexão",
-        "disconnected": "Desconectado",
-        "connecting": "Conectando",
-        "authenticating": "Autenticando",
-        "connected": "Conectado",
-        "error": "Erro",
-        "reconnecting": "A restabelecer ligação…"
-      },
-      "lastSync": {
-        "label": "Última sincronização"
-      },
-      "error": {
-        "label": "Erro",
-        "missingFields": "Preencha todos os campos",
-        "connectFailed": "Falha na ligação",
-        "disconnectedDescription": "Os dispositivos remotos ficam indisponíveis até que o servidor de coordenação seja novamente ligado.",
-        "unconfiguredTitle": "Reprodução entre dispositivos",
-        "unconfiguredDescription": "Ligue-se ao servidor de coordenação"
-      },
-      "disconnect": "Desligue este dispositivo",
-      "connected": "Conectado",
-      "disconnected": "Desconectado",
-      "devices": "Dispositivos registados",
-      "deviceCount": "{{count}} dispositivos",
-      "devicesDescription": "Renomeie os dispositivos para que sejam fáceis de reconhecer ou revogue sessões antigas.",
-      "deleteData": {
-        "label": "Apague todos os dados de coordenação",
-        "info": "Remova a sua conta e todos os dados sincronizados do servidor de coordenação."
-      },
-      "disconnectConfirm": {
-        "title": "Desligar este dispositivo?",
-        "description": "Isto interromperá a sincronização entre dispositivos neste dispositivo."
-      },
-      "revokeConfirm": {
-        "title": "Revogar dispositivo?",
-        "description": "Tem a certeza de que pretende revogar o acesso de {{name}}?"
-      },
-      "deleted": "Dados de coordenação excluídos",
-      "toast": {
-        "relaySuccess": "Transferência bem-sucedida!",
-        "relayFailed": "Falha na transferência: {{code}}",
-        "exitRemoteControl": "Controlo de reprodução remota interrompido",
-        "remoteControlSuccess": "Comando à distância: {{name}}",
-        "preparingRelay": "Preparar transferência...",
-        "sessionSuperseded": "Esta sessão foi assumida por {{deviceName}}, reprodução em pausa."
-      },
-      "handoffError": {
-        "targetOffline": "O dispositivo ficou offline.",
-        "snapshotExpired": "Este instantâneo de reprodução é demasiado antigo para continuar.",
-        "handoffConflict": "Outra transferência já ocorreu nesta sessão.",
-        "sourceChanged": "A fonte mudou antes de poder ser transferida.",
-        "sourcePauseTimeout": "O dispositivo de origem não confirmou que a reprodução foi pausada antes do prazo.",
-        "unsupportedMedia": "Este tipo de suporte não pode continuar noutro dispositivo.",
-        "deviceRevoked": "Este dispositivo já não tem permissão para utilizar a sincronização entre dispositivos.",
-        "protocolIncompatible": "Atualize o SZ Music em um ou mais dispositivos.",
-        "forbidden": "Este dispositivo não pode ser controlado ou transferido neste momento.",
-        "fallback": "Falha na transferência: {{reason}}"
-      },
-      "handoff": {
-        "prepare": "Preparação da faixa de áudio...",
-        "relinquish": "Pausar dispositivo de origem...",
-        "commit": "Continuando a reprodução aqui...",
-        "committed": "Transferência bem-sucedida!",
-        "processing": "Sincronizando a reprodução..."
-      },
-      "deviceCount_one": "{{count}} dispositivo",
-      "deviceCount_other": "{{count}} dispositivos",
-      "deviceCount_many": "{{count}} dispositivos"
-    },
     "accounts": {
       "discord": {
         "description": "Partilhe a música que está a ouvir com amigos no Discord.",
         "enabled": {
           "label": "Ativar Integração"
         },
-        "group": "Presença rica em discórdia"
+        "group": "Discord Rich Presence"
       }
     },
     "appearance": {
@@ -669,25 +511,15 @@
           "info": "Se ativado, ao aceder o player grande, a app automaticamente ativará o modo ecrã cheio.",
           "label": "Ativar ecrã cheio automática"
         },
-        "group": "Geral",
-        "usePointerCursors": {
-          "label": "Utilizar cursores de ponteiro",
-          "info": "Quando ativado, mostra cursores de ponteiros para elementos interativos; quando desativado, reduz os cursores para corresponder às experiências da aplicação nativa."
-        }
+        "group": "Geral"
       },
       "queue": {
         "colors": {
-          "info": "Quando ativado, a aplicação utiliza a cor dominante da capa do álbum atual como cor de fundo.",
-          "label": "Ativar cor de fundo dinâmica",
-          "intensity": "Intensidade da cor de fundo"
+          "info": "Si activé, l'application utilisera la couleur dominante de la pochette de l'album actuel comme couleur de fond.",
+          "label": "Activer la couleur de fond dynamique"
         },
-        "description": "Personalize a fila e a página de letras.",
-        "group": "Fila e letras"
-      },
-      "colors": {
-        "queue": {
-          "intensity": "Intensidade da cor de fundo"
-        }
+        "description": "Personnaliser la page de la file d'attente et des paroles.",
+        "group": "File d'attente et paroles"
       }
     },
     "audio": {
@@ -760,19 +592,19 @@
         "preAmp": "Pré-amplificador (dB)"
       },
       "hapticFeedback": {
-        "description": "Controle o feedback de vibração ao interagir com a aplicação.",
+        "description": "Control vibration feedback when interacting with the app.",
         "enabled": {
-          "info": "Quando ativado, o dispositivo vibrará ao arrastar os itens da fila no telemóvel.",
-          "label": "Ativar feedback tátil"
+          "info": "When enabled, the device will vibrate when dragging queue items on mobile.",
+          "label": "Enable haptic feedback"
         },
-        "group": "Feedback tátil"
+        "group": "Haptic Feedback"
       },
       "pip": {
-        "group": "Imagem em imagem",
-        "description": "Controle a forma como a aplicação responde às solicitações picture-in-picture do navegador.",
+        "group": "Picture-in-Picture",
+        "description": "Control how the app responds to picture-in-picture requests from the browser.",
         "acceptBrowserRequest": {
-          "label": "Aceitar pedidos PiP do navegador",
-          "info": "Quando ativado, a aplicação responderá às solicitações picture-in-picture do navegador. Quando desativado, o minijogador só pode ser aberto manualmente através do botão PiP."
+          "label": "Accept browser PiP requests",
+          "info": "When enabled, the app will respond to picture-in-picture requests from the browser. When disabled, the mini-player can only be opened manually via the PiP button."
         }
       },
       "lockScreenArtwork": {
@@ -823,13 +655,8 @@
         "motionSpeed": "Velocidade do movimento",
         "motionSpeedInfo": "Ciclo a 24 FPS: 0,5× / 0,75× / 1× / 1,5× / 2× corresponde a 12 / 8 / 6 / 4 / 3 segundos.",
         "motionDefault": "predefinição",
-        "macGroup": "Capa imersiva",
         "disableProtection": "Desativar proteção de recursos",
         "disableProtectionInfo": "Permita a geração e a reprodução apesar do calor, do modo de baixo consumo ou da pressão da memória, sem downgrades automáticos do modelo. Isto pode aumentar o calor e o uso da bateria e fazer com que o iOS termine a aplicação. Os limites do sistema, o ciclo de vida em segundo plano e a redução de movimento ainda se aplicam.",
-        "macImmersiveInfo": "Prepare vídeos de capas com margens perfeitamente estendidas para reutilização pelo leitor de música.",
-        "macWifiOnly": "Descarregar modelos apenas em redes sem tráfego limitado",
-        "macWifiInfo": "Utilizar Wi-Fi e Ethernet apenas em ligações sem tráfego limitado nem restrições. Desative para permitir também redes com tráfego limitado.",
-        "macDescription": "Gere vídeos de capa envolventes localmente no macOS. Download de modelos on-demand; vídeos preparados podem ser reutilizados pelo leitor.",
         "depthPreview": "Mapa de profundidade normalizado",
         "diagnostics": "Diagnóstico de arte do macOS"
       }
@@ -893,7 +720,7 @@
         "checking": "A verificar atualizações...",
         "checkingManually": "A verificar atualizações...",
         "currentVersion": {
-          "info": "A versão do SZ Music que está a executar atualmente.",
+          "info": "A versão do Aonsoku que está a executar atualmente.",
           "label": "Versão Atual"
         },
         "description": "Verificar e instalar atualizações da aplicação.",
@@ -919,20 +746,19 @@
     },
     "label": "Configurações",
     "options": {
-      "accounts": "Contas",
+      "accounts": "Accounts",
       "appearance": "Aparência",
       "audio": "Reprodutor & Áudio",
       "content": "Conteúdo",
-      "desktop": "Aplicação de desktop",
+      "desktop": "Desktop Application",
       "language": "Linguagem & Região",
       "privacy": "Privacidade & Segurança",
       "server": "Servidor",
-      "storage": "Experiência Offline",
-      "cross-device": "Entre dispositivos"
+      "storage": "Experiência Offline"
     },
     "privacy": {
       "services": {
-        "description": "Gira os serviços externos que o SZ Music pode aceder.",
+        "description": "Gira os serviços externos que o Aonsoku pode aceder.",
         "group": "Serviços Externos",
         "lrclib": {
           "info": "O LRCLIB é usado para encontrar letras de músicas.",
@@ -961,8 +787,9 @@
       },
       "group": "Servidor",
       "locked": "As definições de URL do servidor estão bloqueadas por esta implementação.",
+      "keepLocalData": "Manter a biblioteca local e as transferências ao alterar o endereço do mesmo servidor",
       "primaryUrl": {
-        "info": "O URL do servidor que o SZ Music tenta primeiro quando a aplicação inicia.",
+        "info": "O URL do servidor que o Aonsoku tenta primeiro quando a aplicação inicia.",
         "label": "URL Principal",
         "placeholder": "https://your-server.example.com"
       },
@@ -1001,9 +828,7 @@
           "explicit": "Explícito",
           "lru": "LRU",
           "playlist": "Lista de reprodução",
-          "smart": "Inteligente",
-          "immersive-static": "Capa imersiva estática",
-          "immersive-dynamic": "Capa imersiva animada"
+          "smart": "Inteligente"
         },
         "group": "Gestor de Cache",
         "list": {
@@ -1020,16 +845,8 @@
           "type_album": "Álbum",
           "type_audio": "Áudio",
           "type_cover": "Capa",
-          "type_playlist": "Lista de reprodução",
-          "type_immersive-static": "Capa imersiva estática",
-          "type_immersive-dynamic": "Capa imersiva animada"
-        },
-        "videoInfo": "Os vídeos envolventes são separados dos ficheiros de modelo. Os vídeos em utilização são protegidos; vídeos gerados podem ser reconstruídos.",
-        "refresh": "Atualizar",
-        "clearVideos": "Eliminar vídeos de capa imersivos",
-        "videoCleared": "{{deleted}} vídeos eliminados; retidos {{retained}} ficheiros em utilização.",
-        "inUse": "Em uso",
-        "motionParameters": "Amplitude {{amplitude}}× · Velocidade {{speed}}×"
+          "type_playlist": "Lista de reprodução"
+        }
       },
       "coverArt": {
         "clear": "Limpar cache de capas",
@@ -1087,6 +904,8 @@
         "enabled": "Ativar descarregamentos inteligentes",
         "group": "Descarregamentos Inteligentes",
         "rule": {
+          "favoriteAlbums": "Músicas de álbuns favoritos",
+          "favoriteArtists": "Músicas de artistas favoritos",
           "favoritePlaylists": "Listas de reprodução favoritas",
           "favoriteSongs": "Músicas favoritas"
         }
@@ -1150,9 +969,7 @@
             "description": "Imagens de álbuns · artistas · listas de reprodução"
           }
         },
-        "downloading": "A descarregar {{count}} músicas",
-        "libraryCachingInfoIos": "A cache da biblioteca é obrigatória e está sempre ativada no iOS para suportar a reprodução offline.",
-        "downloading_many": "A descarregar {{count}} músicas"
+        "downloading": "A descarregar {{count}} músicas"
       }
     }
   },
@@ -1187,8 +1004,10 @@
     "favorites": "Favoritos",
     "home": "Início",
     "library": "Biblioteca",
+    "edit": "Editar",
+    "done": "Concluído",
     "miniSearch": "Pesquisar",
-    "playlists": "Listas de reprodução",
+    "playlists": "Playlists",
     "radios": "Rádios",
     "search": "Pesquisar…",
     "songs": "Músicas"
@@ -1208,7 +1027,7 @@
       }
     },
     "sort": {
-      "album": "Álbum A-Z",
+      "album": "Album A-Z",
       "artist": "Artista A-Z",
       "lastAdded": "Adicionados Recentemente",
       "title": "Música A-Z"
@@ -1288,10 +1107,10 @@
     "light": "Claro",
     "marmalade-beaver": "Marmalade Beaver",
     "material-theme": "Material Theme",
-    "modeDark": "Escuro",
-    "modeLabel": "Modo",
-    "modeLight": "Claro",
-    "modeSystem": "Sistema",
+    "modeDark": "Dark",
+    "modeLabel": "Mode",
+    "modeLight": "Light",
+    "modeSystem": "System",
     "monokai-pro": "Monokai Pro",
     "night-owl-light": "Night Owl Light",
     "noctis-lilac": "Noctis Lilac",
@@ -1303,9 +1122,7 @@
     "vim-dark-soft": "Vim Dark Soft",
     "vue-dark": "Vue Dark",
     "cool": "Cool",
-    "huacat-pink": "Huacat Pink",
-    "materialYou": "Cor do tema Material You",
-    "materialYouInfo": "Utilizar cores dinâmicas com base no papel de parede do sistema (Android 12+)."
+    "huacat-pink": "Huacat Pink"
   },
   "time": {
     "days_many": "{{days}} dias",
@@ -1356,20 +1173,7 @@
       "selected": "Selecionada",
       "currentSelection": "Seleção atual: {{title}} por {{artist}}",
       "lyricsId": "ID: {{id}}",
-      "noPreview": "Pré-visualização indisponível.",
-      "offsetReset": "Restaurar",
-      "saveError": "Falha ao guardar as letras selecionadas.",
-      "disableLyrics": "Desligue as letras",
-      "lyricsDisabled": "Letras desativadas",
-      "offsetLabel": "Deslocamento do tempo das letras",
-      "offsetHint": "Valores de deslocamento positivos atrasam a letra.",
-      "hasRomaji": "Romaji"
+      "noPreview": "Pré-visualização indisponível."
     }
-  },
-  "navigation": {
-    "back": "Costas"
-  },
-  "common": {
-    "noResults": "Nenhum resultado encontrado."
   }
 }

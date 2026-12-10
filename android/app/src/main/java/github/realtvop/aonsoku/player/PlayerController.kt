@@ -9,7 +9,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import github.realtvop.aonsoku.data.LibraryRepository
-import github.realtvop.aonsoku.data.api.SubsonicApi
+import github.realtvop.aonsoku.data.api.SubsonicJson
+import github.realtvop.aonsoku.data.companion.CompanionPreviewList
+import github.realtvop.aonsoku.data.companion.isCompanionPreview
 import github.realtvop.aonsoku.data.coordination.PlaybackSnapshot
 import github.realtvop.aonsoku.data.coordination.RemoteCommand
 import github.realtvop.aonsoku.data.formatIsoTimestamp
@@ -27,28 +29,39 @@ import github.realtvop.aonsoku.plugins.audio.AudioQueueSnapshot
 import github.realtvop.aonsoku.plugins.audio.PlaybackService
 import github.realtvop.aonsoku.plugins.audio.QueueSong
 import github.realtvop.aonsoku.plugins.audio.QueueSourceId
-import github.realtvop.aonsoku.plugins.audio.ReplayGainConfig
+import github.realtvop.aonsoku.plugins.audio.PlaybackPersistState
+import github.realtvop.aonsoku.sdk.generated.CoreRpcClient
+import github.realtvop.aonsoku.sdk.generated.PlaybackState
+import github.realtvop.aonsoku.sdk.generated.PlaybackStateStatus
+import github.realtvop.aonsoku.sdk.generated.ReplayGainMode
+import github.realtvop.aonsoku.sdk.generated.SleepTimerState as CoreSleepTimer
+import github.realtvop.aonsoku.sdk.generated.ReplayGainSettings as CoreReplayGain
+import github.realtvop.aonsoku.sdk.generated.RemoteCommand as CoreRemoteCommand
 import github.realtvop.aonsoku.plugins.preferences.PreferencesService
 import github.realtvop.aonsoku.settings.ReplayGainSettings
 import github.realtvop.aonsoku.settings.ReplayGainType
 import github.realtvop.aonsoku.settings.SettingsRepository
+import github.realtvop.aonsoku.settings.usesAlbumCover
 import github.realtvop.aonsoku.ui.components.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
- * UI-facing owner of playback. It binds the native [PlaybackService], mirrors
- * its typed state into flows, and turns user intent into `AudioCommand`s while
- * applying the queue rules of the web player (context queue starting at the
- * current song, user queue, replacement confirmation, shuffle/repeat rebuilds).
+ * Projects unified song playback and queue state for Compose. The native
+ * [PlaybackService] plays radio and owns the foreground notification.
+ * Queue replacement confirmation and metadata enrichment stay in the controller.
  *
  * While another device is under remote control ([showRemote]), [state],
  * [progress], and [volume] describe that device and the same intents become
@@ -63,6 +76,9 @@ class PlayerController(
     private val preferences: PreferencesService,
     private val toaster: Toaster,
     private val strings: () -> Translations,
+    private val client: suspend () -> CoreRpcClient,
+    /** Albums of the account whose songs keep their own covers. */
+    private val trackCoverAlbumIds: StateFlow<Set<String>>,
 ) {
     // What the playback service reports.
     private val _local = MutableStateFlow(PlayerState())
@@ -93,9 +109,29 @@ class PlayerController(
     /** Bumped whenever the play history changes. */
     val historyVersion: StateFlow<Int> = _historyVersion.asStateFlow()
 
+    /**
+     * Whether this device's queue holds a Companion preview: it then
+     * publishes no coordination snapshot and refuses remote commands and
+     * handoffs, which would take a preview to another device.
+     */
+    val holdsCompanionPreview: StateFlow<Boolean> = _local
+        .map { it.holdsCompanionPreview }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Ends controlling another device; set by the coordination manager. */
+    internal var stopControlling: (() -> Unit)? = null
+
     private var service: PlaybackService? = null
     private var serviceJob: Job? = null
     private var bindRequested = false
+    private var coreJob: Job? = null
+    private var restored = false
+    private val core = CorePlayback(client, library, { usesAlbumCover(it) },
+        { knownSongs.get(it) }, { leaveRadio() })
+    private var radioCommand: AudioCommand.PlayRadio? = null
+    private var coreState: PlaybackState? = null
+    private var coreQueue = AudioQueueSnapshot()
 
     /** Full list the context queue was started from, in its original order. */
     private var sourceSongs: List<QueueSong> = emptyList()
@@ -139,28 +175,93 @@ class PlayerController(
 
     // region Connection
 
+    private suspend fun restorePlayback() {
+        if (restored) return
+        runSuspendCatching {
+            val saved = preferences.getQueueState()?.takeIf(String::isNotBlank)
+            val legacy = saved?.let { PlaybackPersistState.fromJson(JSONObject(it)) }
+            if (core.restore(legacy, settings.current.replayGain.toConfig())) preferences.setQueueState("")
+            restored = true
+        }.exceptionOrNull()?.let { Log.w(TAG, "Playback restore failed", it) }
+    }
+
+    /** Projects the local checkpoint before startup can dismiss the splash screen. */
+    internal suspend fun primePlayback() {
+        restorePlayback()
+        runSuspendCatching {
+            core.withClient { rpc ->
+                val playback = rpc.playback.getState()
+                val queue = rpc.queue.getState().toNative()
+                coreState = playback
+                coreQueue = queue
+                projectCorePlayback(playback)
+                onQueue(queue)
+            }
+        }.exceptionOrNull()?.let { Log.w(TAG, "Playback startup projection failed", it) }
+    }
+
     /** Starts and binds the playback service; safe to call repeatedly. */
     fun connect() {
         if (bindRequested) return
+        coreJob = scope.launch {
+            launch {
+                client().playback.watchState().collect {
+                    val previous = coreState
+                    coreState = it
+                    if (radioCommand == null) projectCorePlayback(it)
+                    if (it.status == PlaybackStateStatus.Failed && it.errorMessage != previous?.errorMessage) {
+                        toaster.error(strings().t("warnings.songError"))
+                    }
+                }
+            }
+            launch {
+                client().queue.watchState().collect {
+                    coreQueue = it.toNative()
+                    if (radioCommand == null) onQueue(coreQueue)
+                }
+            }
+            launch { restorePlayback() }
+            launch {
+                settings.state.map { it.replayGain }.distinctUntilChanged().collect {
+                    core.withClient { rpc -> rpc.playback.setReplayGainConfig(it.toConfig()) }
+                }
+            }
+            launch {
+                while (true) {
+                    delay(250)
+                    val state = coreState
+                    if (radioCommand == null && state?.status == PlaybackStateStatus.Playing) {
+                        setLocalProgress(_localProgress.value.copy(position = state.toNative().currentTimeSeconds))
+                    }
+                }
+            }
+        }
+        coreQueue.currentSong?.let(::onCurrentSongChanged)
         bindRequested = true
         val intent = Intent(context, PlaybackService::class.java)
         runCatching { context.startService(intent) }
         context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
-    /** Stops playback and releases the service, for example on sign-out. */
+    /** Stops observers and the radio service before the account scope closes. */
     suspend fun shutdown() {
-        serviceJob?.cancel()
+        coreJob?.cancelAndJoin()
+        coreJob = null
+        restored = false
+        serviceJob?.cancelAndJoin()
         tracked = null
         hideRemote()
         service?.clearAccountPlayback()
-        github.realtvop.aonsoku.plugins.audio.ScrobbleFileStore(context).save(emptyList())
-        clearLocal()
+        radioCommand = null
+        coreQueue = AudioQueueSnapshot()
+        coreState = null
+        preferences.setQueueState("")
+        github.realtvop.aonsoku.plugins.audio.LegacyPlaybackFiles.deletePendingScrobbles(context)
         knownSongs.evictAll()
         historyWrite?.join()
-        clearPlayHistory()
         if (bindRequested) {
             runCatching { context.unbindService(connection) }
+            context.stopService(Intent(context, PlaybackService::class.java))
             bindRequested = false
         }
         detach()
@@ -169,51 +270,107 @@ class PlayerController(
     private fun attach(bound: PlaybackService) {
         serviceJob?.cancel()
         service = bound
-        seedSourceSongs(bound)
-        restoreSleepTimer(bound)
+        bound.coreDebugState = ::coreDebugState
+        setLocalVolume(bound.getSystemVolume())
         serviceJob = scope.launch {
-            launch { bound.playbackState.collect(::onPlayback) }
-            launch { bound.queueState.collect(::onQueue) }
-            launch { bound.events.collect(::onEvent) }
+            launch { bound.playbackState.collect { if (radioCommand != null) onPlayback(it) } }
             launch {
-                settings.state.map { it.replayGain }.distinctUntilChanged().collect {
-                    bound.setReplayGain(it.toConfig())
+                bound.events.collect { event ->
+                    if (radioCommand != null || event is AudioEvent.RemoteCommand ||
+                        event is AudioEvent.SystemVolumeChanged) onEvent(event)
                 }
             }
         }
     }
 
+    private fun projectCorePlayback(state: PlaybackState) {
+        onPlayback(state.toNative())
+        _sleepTimer.value = when (val timer = state.sleepTimer) {
+            CoreSleepTimer.Inactive -> SleepTimerState()
+            CoreSleepTimer.EndOfTrack -> SleepTimerState(active = true, endOfTrack = true)
+            is CoreSleepTimer.Duration -> SleepTimerState(active = true, endsAtMillis = timer.endsAtMs.toLongOrNull() ?: 0L)
+        }
+    }
+
+    internal suspend fun leaveRadio(): (suspend () -> Unit)? {
+        val previous = radioCommand ?: return null
+        val wasPlaying = service?.playbackState?.value?.playWhenReady == true
+        service?.stopRadioForCorePlayback()
+        radioCommand = null
+        onQueue(coreQueue)
+        coreState?.let(::projectCorePlayback)
+        return {
+            if (radioCommand == null) {
+                startRadio(previous)
+                if (!wasPlaying) service?.execute(AudioCommand.Pause)
+            }
+        }
+    }
+
+    private suspend fun startRadio(command: AudioCommand.PlayRadio) {
+        val bound = checkNotNull(service) { "Radio service unavailable" }
+        radioCommand = command
+        val result = bound.execute(command)
+        if (result is AudioCommandResult.Failure) {
+            radioCommand = null
+            error(result.message)
+        }
+        _sleepTimer.value = SleepTimerState()
+        onQueue(AudioQueueSnapshot())
+        onPlayback(bound.playbackState.value)
+    }
+
+    internal suspend fun pauseForRemote() { execute(AudioCommand.Pause) }
+
+    internal suspend fun executeCoreRemote(command: CoreRemoteCommand) = core.remote(command)
+    internal suspend fun handoffSongs(snapshot: github.realtvop.aonsoku.sdk.generated.PlaybackSnapshot) = core.songs(snapshot)
+    internal suspend fun <T> withPlayback(action: suspend (CoreRpcClient) -> T): T = core.withClient(action)
+
+    private fun coreDebugState(): Pair<AudioPlaybackSnapshot, AudioQueueSnapshot>? {
+        val remote = _remote.value
+        if (remote == null) {
+            if (radioCommand != null) return null
+            val playback = coreState ?: return null
+            return playback.toNative() to coreQueue.copy(currentSong = playback.currentSong?.toNative())
+        }
+        val snapshot = remote.snapshot.snapshot
+        val projected = _state.value
+        return AudioPlaybackSnapshot(
+            state = when {
+                snapshot.isWaiting -> "buffering"
+                snapshot.isPlaying -> "playing"
+                else -> "paused"
+            },
+            songId = snapshot.songId,
+            currentTimeSeconds = remote.snapshot.progressAt(SystemClock.elapsedRealtime()),
+            durationSeconds = snapshot.durationSeconds,
+            isPlaying = snapshot.isPlaying && !snapshot.isWaiting,
+            isBuffering = snapshot.isWaiting,
+            playWhenReady = snapshot.isPlaying,
+            volume = _volume.value,
+        ) to AudioQueueSnapshot(
+            contextSongs = projected.contextSongs,
+            currentIndex = projected.contextIndex,
+            userQueue = projected.userQueue,
+            isInUserQueue = projected.isInUserQueue,
+            isShuffleActive = projected.shuffle,
+            repeatMode = projected.repeat.value,
+            currentSong = projected.current,
+        )
+    }
+
     private fun detach() {
         serviceJob?.cancel()
         serviceJob = null
+        service?.coreDebugState = null
         service = null
+        if (bindRequested && radioCommand == null && coreState != null) return
         updateLocal { PlayerState() }
         setLocalProgress(PlaybackProgress())
         _sleepTimer.value = SleepTimerState()
         if (_remote.value == null) _pendingReplacement.value = null
         sourceSongs = emptyList()
         tracked = null
-    }
-
-    /** After a restart the engine still knows the pre-shuffle order. */
-    private fun seedSourceSongs(bound: PlaybackService) {
-        val original = bound.getFullState()?.optJSONArray("originalContextSongs") ?: return
-        sourceSongs = (0 until original.length()).mapNotNull { index ->
-            original.optJSONObject(index)?.let(QueueSong::from)
-        }
-    }
-
-    private fun restoreSleepTimer(bound: PlaybackService) {
-        val remaining = bound.getSleepTimerRemaining()
-        _sleepTimer.value = when {
-            remaining > 0 -> SleepTimerState(
-                active = true,
-                endsAtMillis = System.currentTimeMillis() + (remaining * 1000).toLong(),
-            )
-            bound.getSleepTimerMode() == "endOfTrack" ->
-                SleepTimerState(active = true, endOfTrack = true)
-            else -> SleepTimerState()
-        }
     }
 
     // endregion
@@ -233,11 +390,13 @@ class PlayerController(
                 buffered = snapshot.bufferedTimeSeconds,
             ),
         )
-        setLocalVolume(snapshot.volume)
+        val isLoading = snapshot.isBuffering || snapshot.state == "loading"
         updateLocal { state ->
             state.copy(
-                isPlaying = snapshot.isPlaying,
-                isLoading = snapshot.isBuffering || snapshot.state == "loading",
+                // ExoPlayer is not playing while it waits for audio, but the
+                // player still means to: Pause stays, as on the other players.
+                isPlaying = snapshot.isPlaying || (isLoading && snapshot.playWhenReady),
+                isLoading = isLoading,
                 mediaType = if (radioId != null) MediaType.Radio else MediaType.Song,
                 radio = if (radioId != null) {
                     state.radio?.takeIf { it.id == radioId }
@@ -275,7 +434,7 @@ class PlayerController(
     /**
      * The queue can be replaced from outside this controller (handoff, remote
      * commands, restore). When that happens the remembered source no longer
-     * describes it, so fall back to what the engine reports.
+     * describes it, so fall back to what the core reports.
      */
     private fun reconcileSourceSongs(queue: AudioQueueSnapshot) {
         if (queue.contextSongs.isEmpty()) {
@@ -294,7 +453,12 @@ class PlayerController(
             service?.setLikeActive(false)
             return
         }
-        scope.launch {
+        if (song.isCompanionPreview) {
+            updateLocal { it.copy(isCurrentStarred = false) }
+            service?.setLikeActive(false)
+            return
+        }
+        scope.launch(coreJob ?: return) {
             val starred = library.localSong(song.id)?.isStarred
                 ?: knownSongs.get(song.id)?.isStarred
                 ?: false
@@ -321,11 +485,9 @@ class PlayerController(
 
     /**
      * Commands from the notification, lock screen, or headset that the
-     * service cannot complete on its own. While another device is projected
-     * the service forwards them there instead.
+     * service cannot complete on its own.
      */
     private fun onSystemCommand(command: String) {
-        if (service?.isRemotePlaybackProjectionActive == true) return
         when (command) {
             "like" -> toggleCurrentLike()
             "shuffle" -> toggleShuffle()
@@ -398,8 +560,7 @@ class PlayerController(
             }
             return
         }
-        setLocalVolume(clamped)
-        service?.setSystemVolume(clamped)
+        service?.let { setLocalVolume(it.setSystemVolume(clamped)) }
     }
 
     // endregion
@@ -418,10 +579,20 @@ class PlayerController(
         sourceName: String? = null,
         bypassConfirmation: Boolean = false,
     ) {
+        if (songs.isNotEmpty() && songs.all { it.isCompanionPreview }) {
+            playCompanionPreviews(songs, (index ?: 0).coerceIn(0, songs.lastIndex), sourceName)
+            return
+        }
+        if (songs.any { it.isCompanionPreview }) {
+            // A library list never carries previews along.
+            val kept = songs.filterNot { it.isCompanionPreview }
+            val start = index?.let { songs.getOrNull(it) }?.let { kept.indexOf(it) }?.takeIf { it >= 0 }
+            playSongs(kept, start ?: index?.let { 0 }, shuffle, source, sourceName, bypassConfirmation)
+            return
+        }
         if (songs.isEmpty()) return
         remember(songs)
-        val useAlbumCover = settings.current.useAlbumCoverForSongs
-        val queueSongs = songs.map { it.toQueueSong(useAlbumCover) }
+        val queueSongs = songs.map { it.toQueueSong(usesAlbumCover(it.albumId)) }
         val start = when {
             index != null -> index
             shuffle -> QueuePlanner.pickStartIndex(queueSongs, shuffleStartHistory)
@@ -456,6 +627,10 @@ class PlayerController(
     }
 
     fun playSong(song: Song) {
+        if (song.isCompanionPreview) {
+            playCompanionPreviews(listOf(song), 0, null)
+            return
+        }
         _remote.value?.let { remote ->
             remember(listOf(song))
             val snapshot = remote.snapshot.snapshot
@@ -464,7 +639,7 @@ class PlayerController(
                 return
             }
             val request = ReplacementRequest(
-                songs = listOf(song.toQueueSong(settings.current.useAlbumCoverForSongs)),
+                songs = listOf(song.toQueueSong(usesAlbumCover(song.albumId))),
                 index = 0,
                 shuffle = false,
                 source = null,
@@ -495,6 +670,7 @@ class PlayerController(
     /** Resolves the pending request: replace the queue, or queue it up next. */
     fun confirmReplacement(replaceQueue: Boolean) {
         val request = _pendingReplacement.value ?: return
+        if (!replaceQueue && !request.allowsPlayNext) return
         _pendingReplacement.value = null
         // Asked about another playback target than the current one.
         if (request.targetDeviceId != _remote.value?.deviceId) return
@@ -526,41 +702,73 @@ class PlayerController(
     }
 
     private fun startQueue(request: ReplacementRequest) {
-        val audio = service ?: return
-        val repeat = _local.value.repeat
-        val shuffle = request.shuffle && request.songs.size > 1
-        val queue = QueuePlanner.build(
-            songs = request.songs,
-            index = request.index,
-            repeatAll = repeat == RepeatMode.All,
-            shuffle = shuffle,
-        )
         sourceSongs = request.songs
-        radioList = emptyList()
+        val shuffle = request.shuffle && request.songs.size > 1
         if (shuffle) {
             shuffleStartHistory = QueuePlanner.pushStartHistory(
-                shuffleStartHistory,
-                request.songs[request.index].id,
-                request.songs.size,
+                shuffleStartHistory, request.songs[request.index].id, request.songs.size,
             )
         }
-        scope.launch {
-            val result = audio.execute(
-                AudioCommand.SetContextQueue(
-                    songs = queue,
-                    currentIndex = 0,
-                    autoplay = true,
-                    startTime = null,
-                    sourceId = request.source?.toSourceId(),
-                    sourceName = request.sourceName,
-                    repeatMode = repeat.value,
-                ),
-            )
-            if (result is AudioCommandResult.Failure) {
-                report(result)
-                return@launch
-            }
-            if (shuffle) audio.execute(AudioCommand.MarkAsShuffled(request.songs))
+        scope.launch(coreJob ?: return) {
+            val started = execute(AudioCommand.SetContextQueue(
+                request.songs, request.index, true, null, request.source?.toSourceId(),
+                request.sourceName, _local.value.repeat.value,
+            ))
+            if (started && shuffle) execute(AudioCommand.SetShuffle(true))
+        }
+    }
+
+    /**
+     * Plays Companion previews ([Song.isCompanionPreview]) as the queue,
+     * from [index], named [title]: the standard replacement confirmation
+     * asks first when queued songs would go, without a play-next choice. On
+     * the song already current it pauses or resumes instead. Previews play on
+     * this device only: controlling another device ends first.
+     */
+    fun playCompanionPreviews(songs: List<Song>, index: Int, title: String?) {
+        if (index !in songs.indices || !songs.all { it.isCompanionPreview }) return
+        if (_remote.value != null) stopControlling?.invoke() ?: hideRemote()
+        if (_remote.value != null) return
+        val current = _local.value
+        if (!current.isRadio && current.current?.id == songs[index].id) {
+            togglePlayPause()
+            return
+        }
+        remember(songs)
+        val request = ReplacementRequest(
+            songs = songs.map { it.toQueueSong() },
+            index = index,
+            shuffle = false,
+            source = null,
+            sourceName = title,
+            allowsPlayNext = false,
+        )
+        if (needsConfirmation()) {
+            _pendingReplacement.value = request
+            return
+        }
+        startQueue(request)
+    }
+
+    /** Plays [list] from the preview of [songId] (see the other overload). */
+    fun playCompanionPreviews(list: CompanionPreviewList, songId: String) {
+        val index = list.indexOf(songId)
+        if (index >= 0) playCompanionPreviews(list.songs, index, list.title)
+    }
+
+    /**
+     * Adds Companion previews to the end of the playing list, keeping the
+     * current song: a station refilling itself. Only on this device, and
+     * only while something plays from a list.
+     */
+    fun appendCompanionPreviews(songs: List<Song>) {
+        if (_remote.value != null || _local.value.isRadio) return
+        val previews = songs.filter { it.isCompanionPreview }
+        if (previews.isEmpty()) return
+        remember(previews)
+        scope.launch(coreJob ?: return) {
+            runSuspendCatching { core.appendToContext(previews.map { it.toQueueSong() }) }
+                .onFailure { Log.w(TAG, "Could not append previews", it) }
         }
     }
 
@@ -626,36 +834,27 @@ class PlayerController(
         run(AudioCommand.PlayUserQueueAt(index))
     }
 
-    /**
-     * Plays [song] right away and keeps everything that is queued, the way a
-     * song picked from the play history starts: it is queued next and then
-     * skipped to.
-     */
+    /** Selects [song] from play history while keeping the queue and playback intent. */
     fun playNow(song: Song) {
+        if (song.isCompanionPreview) return
         if (_remote.value != null) {
             remember(listOf(song))
             sendRemote(RemoteCommand.AddToQueueNext(listOf(song.id)))
             sendRemote(RemoteCommand.Next)
             return
         }
-        val audio = service
         val current = _local.value
-        if (audio == null || !current.hasMedia || current.isRadio) {
+        if (!current.hasMedia || current.isRadio) {
             playSongs(listOf(song), 0, bypassConfirmation = true)
             return
         }
         remember(listOf(song))
-        val queueSong = song.toQueueSong(settings.current.useAlbumCoverForSongs)
-        scope.launch {
-            val added = audio.execute(AudioCommand.AddToUserQueue(listOf(queueSong), "next"))
-            if (added is AudioCommandResult.Failure) {
-                report(added)
-                return@launch
+        val queueSong = song.toQueueSong(usesAlbumCover(song.albumId))
+        scope.launch(coreJob ?: return) {
+            if (execute(AudioCommand.AddToUserQueue(listOf(queueSong), "next"))) {
+                val index = if (_local.value.isInUserQueue) 1 else 0
+                execute(AudioCommand.PlayUserQueueAt(index))
             }
-            // "Next" lands behind a user-queue song that is playing.
-            val index = if (audio.queueState.value.isInUserQueue) 1 else 0
-            val played = audio.execute(AudioCommand.PlayUserQueueAt(index))
-            if (played is AudioCommandResult.Failure) report(played)
         }
     }
 
@@ -663,7 +862,9 @@ class PlayerController(
 
     fun addToQueueLast(songs: List<Song>) = addToQueue(songs, "last")
 
-    private fun addToQueue(songs: List<Song>, position: String) {
+    private fun addToQueue(queued: List<Song>, position: String) {
+        // Companion previews only play as a list of their own.
+        val songs = queued.filterNot { it.isCompanionPreview }
         if (songs.isEmpty()) return
         remember(songs)
         val ids = songs.map { it.id }
@@ -677,8 +878,7 @@ class PlayerController(
             playSongs(songs, 0, bypassConfirmation = true)
             return
         }
-        val useAlbumCover = settings.current.useAlbumCoverForSongs
-        enqueue(songs.map { it.toQueueSong(useAlbumCover) }, position)
+        enqueue(songs.map { it.toQueueSong(usesAlbumCover(it.albumId)) }, position)
     }
 
     private fun enqueue(songs: List<QueueSong>, position: String) {
@@ -739,44 +939,14 @@ class PlayerController(
 
     fun setShuffle(enabled: Boolean) {
         if (sendRemote(RemoteCommand.SetShuffle(enabled))) return
-        val audio = service ?: return
-        val current = _local.value
-        if (current.shuffle == enabled) return
-        val rebuilt = rebuildContext(current, current.repeat, enabled)
-        scope.launch {
-            audio.execute(AudioCommand.SetShuffle(enabled))
-            if (rebuilt != null) audio.execute(AudioCommand.UpdateContextQueue(rebuilt, 0))
-        }
+        if (_local.value.shuffle != enabled) run(AudioCommand.SetShuffle(enabled))
     }
 
     fun cycleRepeat() = setRepeat(_state.value.repeat.next())
 
     fun setRepeat(mode: RepeatMode) {
         if (sendRemote(RemoteCommand.SetRepeat(mode.value))) return
-        val audio = service ?: return
-        val current = _local.value
-        if (current.repeat == mode) return
-        // Repeat-all brings back the songs before the current one; turning it
-        // off drops them again. Repeat-one keeps the order of repeat-off.
-        val membershipChanges = (current.repeat == RepeatMode.All) != (mode == RepeatMode.All)
-        val rebuilt = if (membershipChanges) rebuildContext(current, mode, current.shuffle) else null
-        scope.launch {
-            audio.execute(AudioCommand.SetRepeat(mode.value))
-            if (rebuilt != null) audio.execute(AudioCommand.UpdateContextQueue(rebuilt, 0))
-        }
-    }
-
-    /** Context queue rebuilt from the source list around the current context song. */
-    private fun rebuildContext(
-        current: PlayerState,
-        repeat: RepeatMode,
-        shuffle: Boolean,
-    ): List<QueueSong>? {
-        val anchor = current.contextSongs.getOrNull(current.contextIndex) ?: return null
-        val source = sourceSongs.takeIf { songs -> songs.any { it.id == anchor.id } }
-            ?: current.contextSongs
-        val anchorIndex = source.indexOfFirst { it.id == anchor.id }.coerceAtLeast(0)
-        return QueuePlanner.build(source, anchorIndex, repeat == RepeatMode.All, shuffle)
+        if (_local.value.repeat != mode) run(AudioCommand.SetRepeat(mode.value))
     }
 
     // endregion
@@ -793,12 +963,13 @@ class PlayerController(
             return
         }
         val current = _local.value
-        val queueSong = current.current ?: return
+        val queueSong = current.current?.takeIf { !it.isCompanionPreview } ?: return
         setSongStarred(songFor(queueSong), !current.isCurrentStarred)
     }
 
     /** Stars or unstars [song] on the server and locally, optimistically. */
     fun setSongStarred(song: Song, starred: Boolean, onResult: (Boolean) -> Unit = {}) {
+        if (song.isCompanionPreview) return
         val isCurrent = _local.value.current?.id == song.id
         if (isCurrent) applyCurrentStarred(starred)
         scope.launch {
@@ -863,11 +1034,15 @@ class PlayerController(
         for (song in songs) knownSongs.put(song.id, song)
     }
 
+    /** Whether a song of [albumId] is queued with the album cover. */
+    private fun usesAlbumCover(albumId: String?): Boolean =
+        settings.current.usesAlbumCover(albumId, trackCoverAlbumIds.value)
+
     /** Songs played for at least ten seconds, newest first. */
     suspend fun playHistory(): List<Song> {
         val limit = settings.current.playHistoryMaxSize
         return preferences.getPlayHistory(limit).mapNotNull { raw ->
-            runCatching { SubsonicApi.json.decodeFromString(Song.serializer(), raw) }.getOrNull()
+            runCatching { SubsonicJson.json.decodeFromString(Song.serializer(), raw) }.getOrNull()
         }
     }
 
@@ -886,9 +1061,12 @@ class PlayerController(
 
     private fun updateHistoryTracking() {
         val current = _local.value
-        val song = current.current?.takeIf { !current.isRadio }
+        // A Companion preview is never written to the history.
+        val song = current.current?.takeIf { !current.isRadio && !it.isCompanionPreview }
         val now = SystemClock.elapsedRealtime()
         val active = tracked
+        // Only time with audio counts, not the time spent waiting for it.
+        val playing = current.isPlaying && !current.isLoading
 
         if (active != null && active.song.id != song?.id) {
             finishTracking(active, now)
@@ -898,12 +1076,12 @@ class PlayerController(
 
         val entry = tracked
         if (entry == null) {
-            if (current.isPlaying) tracked = TrackedPlay(song, playingSince = now)
+            if (playing) tracked = TrackedPlay(song, playingSince = now)
             return
         }
-        if (current.isPlaying && entry.playingSince == null) {
+        if (playing && entry.playingSince == null) {
             entry.playingSince = now
-        } else if (!current.isPlaying && entry.playingSince != null) {
+        } else if (!playing && entry.playingSince != null) {
             entry.accumulatedMs += now - (entry.playingSince ?: now)
             entry.playingSince = null
         }
@@ -931,7 +1109,7 @@ class PlayerController(
             previous?.join()
             runCatching {
                 preferences.addToPlayHistory(
-                    SubsonicApi.json.encodeToString(Song.serializer(), song),
+                    SubsonicJson.json.encodeToString(Song.serializer(), song),
                     maxSize,
                 )
             }
@@ -1026,9 +1204,7 @@ class PlayerController(
             "playlist" -> sendRemote(RemoteCommand.PlayPlaylist(source.id, request.index, request.shuffle))
             else -> {
                 val ids = request.songs.map { it.id }
-                sendRemote(RemoteCommand.ClearQueue)
-                sendRemote(RemoteCommand.AddToQueueLast(ids))
-                sendRemote(RemoteCommand.PlaySong(ids[request.index]))
+                sendRemote(RemoteCommand.PlayAtIndex(ids, request.index))
                 if (request.shuffle) sendRemote(RemoteCommand.SetShuffle(true))
             }
         }
@@ -1050,10 +1226,9 @@ class PlayerController(
     private fun publishRemote() {
         val remote = _remote.value ?: return
         val snapshot = remote.snapshot.snapshot
-        val useAlbumCover = settings.current.useAlbumCoverForSongs
         val songs = HashMap<String, QueueSong>()
         fun song(id: String): QueueSong = songs.getOrPut(id) {
-            remoteSongs[id]?.toQueueSong(useAlbumCover) ?: unknownSong(
+            remoteSongs[id]?.let { it.toQueueSong(usesAlbumCover(it.albumId)) } ?: unknownSong(
                 id = id,
                 duration = if (id == snapshot.songId) snapshot.durationSeconds else 0.0,
                 looking = id !in unknownRemoteSongs,
@@ -1167,22 +1342,37 @@ class PlayerController(
     }
 
     private fun run(command: AudioCommand) {
-        val audio = service ?: return
-        scope.launch {
-            val result = audio.execute(command)
-            if (result is AudioCommandResult.Failure) report(result)
-        }
+        if (coreJob == null) return
+        scope.launch(coreJob ?: return) { execute(command) }
     }
 
-    private fun report(failure: AudioCommandResult.Failure) {
-        Log.w(TAG, "Audio command failed ${failure.code}: ${failure.message}")
+    private suspend fun execute(command: AudioCommand): Boolean {
+        return runSuspendCatching {
+            when {
+                command is AudioCommand.PlayRadio -> core.withClient { rpc ->
+                    rpc.playback.stop()
+                    startRadio(command)
+                }
+                radioCommand != null && (command == AudioCommand.Play || command == AudioCommand.Pause ||
+                    command == AudioCommand.TogglePlayPause ||
+                    command is AudioCommand.SetSleepTimer || command == AudioCommand.CancelSleepTimer) ->
+                    core.withClient {
+                        val result = checkNotNull(service).execute(command)
+                        if (result is AudioCommandResult.Failure) error(result.message)
+                    }
+                else -> core.execute(command)
+            }
+        }.onFailure { Log.w(TAG, "Audio command failed: ${command.javaClass.simpleName}", it) }.isSuccess
     }
 
-    private fun ReplayGainSettings.toConfig() = ReplayGainConfig(
-        enabled = enabled,
-        mode = if (type == ReplayGainType.Album) "album" else "track",
-        preAmp = preAmp.toDouble(),
-        defaultGain = defaultGain.toDouble(),
+    private fun ReplayGainSettings.toConfig() = CoreReplayGain(
+        defaultGainDb = defaultGain.toDouble(),
+        mode = when {
+            !enabled -> ReplayGainMode.Off
+            type == ReplayGainType.Album -> ReplayGainMode.Album
+            else -> ReplayGainMode.Track
+        },
+        preAmpDb = preAmp.toDouble(),
     )
 
     private class TrackedPlay(

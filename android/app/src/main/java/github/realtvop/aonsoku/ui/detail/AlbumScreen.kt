@@ -45,8 +45,6 @@ import github.realtvop.aonsoku.ui.navigation.ArtistRoute
 import github.realtvop.aonsoku.ui.navigation.LocalNavigator
 import github.realtvop.aonsoku.ui.overlays.LocalOverlays
 import github.realtvop.aonsoku.ui.overlays.Overlay
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,7 +59,6 @@ import kotlinx.coroutines.launch
 data class AlbumExtras(
     val info: AlbumInfo? = null,
     val byArtist: List<Album> = emptyList(),
-    val byGenre: List<Album> = emptyList(),
     /** The album without its tracks, for when the tracks cannot be loaded offline. */
     val summary: Album? = null,
 )
@@ -84,16 +81,21 @@ class AlbumViewModel(private val graph: AppGraph, private val albumId: String) :
             }
         }
         viewModelScope.launch {
-            // The related rows depend on the artist and genre of the album that is shown.
             combine(source.state, _extras) { state, extras ->
                 val shown = (state as? Loadable.Ready)?.value ?: extras.summary
-                shown?.let { it.artistId.orEmpty() to it.genre.orEmpty() }
-            }.distinctUntilChanged().collectLatest { related ->
-                if (related != null) loadRelated(related.first, related.second)
+                shown?.let { it.artistId.orEmpty() }
+            }.distinctUntilChanged().collectLatest { artistId ->
+                if (artistId != null) loadArtistAlbums(artistId)
             }
         }
         viewModelScope.launch {
-            graph.library.changes.collect { if (it == LibraryChange.Library) source.reload() }
+            graph.library.changes.collect {
+                if (it != LibraryChange.Library) return@collect
+                source.reload()
+                // A page opened during a sync read the artist's albums before
+                // they were all stored; the artist ID itself does not change.
+                (source.value ?: _extras.value.summary)?.artistId?.let { artistId -> loadArtistAlbums(artistId) }
+            }
         }
         viewModelScope.launch {
             // Coming back online fills in what could not be loaded before.
@@ -110,9 +112,10 @@ class AlbumViewModel(private val graph: AppGraph, private val albumId: String) :
         _extras.update { it.copy(info = info) }
     }
 
-    private suspend fun loadRelated(artistId: String, genre: String) = coroutineScope {
-        val byArtist = async {
-            if (artistId.isEmpty()) return@async emptyList()
+    private suspend fun loadArtistAlbums(artistId: String) {
+        val albums = if (artistId.isEmpty()) {
+            emptyList()
+        } else {
             runSuspendCatching {
                 graph.library.albums(
                     AlbumListRequest(filter = AlbumFilters.DISCOGRAPHY, artistId = artistId),
@@ -121,30 +124,18 @@ class AlbumViewModel(private val graph: AppGraph, private val albumId: String) :
                 ).albums
             }.getOrDefault(emptyList())
         }
-        val byGenre = async {
-            if (genre.isEmpty()) return@async emptyList()
-            runSuspendCatching { graph.library.genreAlbums(genre, RELATED_ALBUMS + 1) }
-                .getOrDefault(emptyList())
-        }
-        val artistAlbums = relatedAlbums(byArtist.await(), albumId, newestFirst = true)
-        val genreAlbums = relatedAlbums(byGenre.await(), albumId, newestFirst = false)
-        _extras.update { it.copy(byArtist = artistAlbums, byGenre = genreAlbums) }
+        val artistAlbums = relatedAlbums(albums, albumId)
+        _extras.update { it.copy(byArtist = artistAlbums) }
     }
 
     companion object {
         const val RELATED_ALBUMS = 16
 
-        /** Other albums for a "more from" row: without [currentId], optionally newest first. */
-        fun relatedAlbums(albums: List<Album>, currentId: String, newestFirst: Boolean): List<Album> {
-            val others = albums.filter { it.id != currentId }
-            val ordered = if (newestFirst) {
-                // Albums without a year go last.
-                others.sortedByDescending { it.year ?: Int.MIN_VALUE }
-            } else {
-                others
-            }
-            return ordered.take(RELATED_ALBUMS)
-        }
+        /** Other albums by the artist, newest first and with undated albums last. */
+        fun relatedAlbums(albums: List<Album>, currentId: String): List<Album> =
+            albums.filter { it.id != currentId }
+                .sortedByDescending { it.year ?: Int.MIN_VALUE }
+                .take(RELATED_ALBUMS)
     }
 }
 
@@ -202,8 +193,6 @@ private fun AlbumContent(album: Album, extras: AlbumExtras, tracksUnavailable: B
     }
     val moreFromArtist = t("album.more.listTitle")
     val discography = t("album.more.discography")
-    val moreFromGenre = genre?.let { t("album.more.genreTitle", "genre" to it) }
-    val seeMore = t("generic.seeMore")
 
     DetailPage(title = album.name, header = header) {
         item(key = "header", contentType = "header") {
@@ -319,20 +308,6 @@ private fun AlbumContent(album: Album, extras: AlbumExtras, tracksUnavailable: B
                     moreLabel = discography,
                     onMore = {
                         navigator.open(AlbumsRoute(artistId = artistId, artistName = album.artist))
-                    },
-                )
-            }
-        }
-        if (extras.byGenre.isNotEmpty() && genre != null && moreFromGenre != null) {
-            item(key = "more-genre") {
-                AlbumRowSection(
-                    title = moreFromGenre,
-                    albums = extras.byGenre,
-                    onAlbum = { navigator.open(AlbumRoute(it.id)) },
-                    onAlbumMenu = { overlays.show(Overlay.AlbumMenu(it)) },
-                    moreLabel = seeMore,
-                    onMore = {
-                        navigator.open(AlbumsRoute(filter = AlbumFilters.BY_GENRE, genre = genre))
                     },
                 )
             }

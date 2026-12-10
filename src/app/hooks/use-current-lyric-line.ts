@@ -4,7 +4,7 @@ import {
   useRemotePlaybackProjection,
   useSmoothRemoteProgress,
 } from "@/app/components/remote-control/use-remote-playback-projection";
-import { shouldUseNativePlaybackBackend } from "@/player/playback";
+import { isCompanionPreviewId } from "@/companion/preview-song";
 import {
   getCustomLyricsSongKey,
   getSelectedCustomLyrics,
@@ -88,6 +88,7 @@ export function useCurrentLyricLine() {
   const smoothRemoteProgress = useSmoothRemoteProgress({
     active: remoteProjection.active,
     isPlaying: remoteProjection.isPlaying,
+    isWaiting: remoteProjection.isWaiting,
     progress: remoteProjection.progress,
     duration: remoteProjection.duration,
   });
@@ -114,6 +115,8 @@ export function useCurrentLyricLine() {
     duration,
     path,
   } = currentSong || {};
+  // A Companion preview has no lyrics; none are requested for it.
+  const isPreview = isCompanionPreviewId(songId);
   const songDurationMs = duration ? duration * 1000 : undefined;
   const selectedCustomLyricsEntry = currentSong
     ? getSelectedCustomLyrics(
@@ -152,7 +155,7 @@ export function useCurrentLyricLine() {
       artist && title
         ? subsonic.lyrics.getLyrics({ artist, title, album, duration, path })
         : Promise.resolve(null),
-    enabled: isOnline && !!artist && !!title,
+    enabled: isOnline && !!artist && !!title && !isPreview,
     staleTime: STALE_TIME,
   });
 
@@ -162,12 +165,12 @@ export function useCurrentLyricLine() {
       songId
         ? subsonic.lyrics.getStructuredLyrics(songId)
         : Promise.resolve([]),
-    enabled: !!songId,
+    enabled: !!songId && !isPreview,
     staleTime: STALE_TIME,
   });
 
   const syncedLines = useMemo((): SyncedLine[] => {
-    if (!currentSong) return [];
+    if (!currentSong || isPreview) return [];
 
     if (structuredLyrics && structuredLyrics.length > 0) {
       const lines = extractSyncedLinesFromStructured(
@@ -182,7 +185,7 @@ export function useCurrentLyricLine() {
     }
 
     return [];
-  }, [structuredLyrics, lyrics, currentSong, songDurationMs]);
+  }, [structuredLyrics, lyrics, currentSong, songDurationMs, isPreview]);
 
   const [currentLine, setCurrentLine] = useState<string | null>(null);
   const animationFrameRef = useRef<number>();
@@ -192,8 +195,6 @@ export function useCurrentLyricLine() {
 
   const lastProgressRef = useRef(0);
   const lastProgressTimeRef = useRef(0);
-  const useNativeTime = shouldUseNativePlaybackBackend();
-  const useStoreTime = useNativeTime || isRemoteControlActive;
 
   useEffect(() => {
     const currentProgress = usePlayerStore.getState().playerProgress.progress;
@@ -216,7 +217,7 @@ export function useCurrentLyricLine() {
   }, [remoteProjection.active, smoothRemoteProgress]);
 
   const tick = useCallback(() => {
-    if (!playerRef && !useStoreTime) return;
+    if (!playerRef && !isRemoteControlActive) return;
 
     const lines = syncedLinesRef.current;
     if (lines.length === 0) {
@@ -229,14 +230,11 @@ export function useCurrentLyricLine() {
 
     let timeMs = 0;
     if (isRemoteControlActive) {
-      timeMs = Math.floor(lastProgressRef.current);
-    } else if (useNativeTime) {
-      timeMs = isPlaying
-        ? Math.floor(
-            lastProgressRef.current +
-              (performance.now() - lastProgressTimeRef.current),
-          )
-        : Math.floor(lastProgressRef.current);
+      if (isPlaying) {
+        timeMs = Math.floor(lastProgressRef.current);
+      } else {
+        timeMs = Math.floor(lastProgressRef.current);
+      }
     } else {
       timeMs = Math.floor((playerRef?.currentTime || 0) * 1000);
     }
@@ -248,7 +246,7 @@ export function useCurrentLyricLine() {
     }
 
     animationFrameRef.current = requestAnimationFrame(tick);
-  }, [playerRef, isPlaying, isRemoteControlActive, useNativeTime, useStoreTime]);
+  }, [playerRef, isPlaying, isRemoteControlActive]);
 
   useEffect(() => {
     if (!isPlaying || syncedLines.length === 0) {
@@ -271,17 +269,20 @@ export function useCurrentLyricLine() {
   useEffect(() => {
     if (
       isPlaying ||
-      (!playerRef && !useStoreTime) ||
+      (!playerRef && !isRemoteControlActive) ||
       syncedLines.length === 0
     )
       return;
 
     const updatePausedLine = () => {
-      const timeMs = useStoreTime
-        ? Math.floor(
-            usePlayerStore.getState().playerProgress.progress * 1000,
-          )
-        : Math.floor((playerRef?.currentTime || 0) * 1000);
+      let timeMs = 0;
+      if (isRemoteControlActive) {
+        timeMs = Math.floor(
+          usePlayerStore.getState().playerProgress.progress * 1000,
+        );
+      } else {
+        timeMs = Math.floor((playerRef?.currentTime || 0) * 1000);
+      }
       const line = findCurrentLine(syncedLines, timeMs - offsetMsRef.current);
       if (line !== lastLineRef.current) {
         lastLineRef.current = line;
@@ -291,7 +292,7 @@ export function useCurrentLyricLine() {
 
     updatePausedLine();
 
-    if (useStoreTime) {
+    if (isRemoteControlActive) {
       return usePlayerStore.subscribe(
         (state) => state.playerProgress.progress,
         () => {
@@ -301,7 +302,7 @@ export function useCurrentLyricLine() {
         },
       );
     }
-  }, [isPlaying, playerRef, syncedLines, useStoreTime]);
+  }, [isPlaying, playerRef, syncedLines, isRemoteControlActive]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset on song change
   useEffect(() => {

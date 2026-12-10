@@ -1,43 +1,27 @@
-import { seekPlaybackTarget } from "@/player/playback";
+import {
+  companionPreviewPublicArtworkUrl,
+  isCompanionPreviewId,
+  loadCompanionPreviewArtwork,
+} from "@/companion/preview-song";
 import { shouldUseNativePlaybackBackend } from "@/player/playback/backend-factory";
 import { getNativeQueueController } from "@/player/queue-controller";
 import { cacheManager } from "@/service/cache";
 import { usePlayerStore } from "@/store/player.store";
 import { LanControlMessageType } from "@/types/lanControl";
 import { ISong } from "@/types/responses/song";
-import { getCoverArtUrlFromSongPreference, resolveCacheKeys } from "./coverArt";
+import {
+  getCoverArtUrlFromSongPreference,
+  getSongUsesAlbumCover,
+  resolveCacheKeys,
+} from "./coverArt";
 import { isValidDuration } from "./duration";
 import { logger } from "./logger";
-import {
-  clearTauriMediaSession,
-  isTauriMediaSessionSupported,
-  listenTauriMediaRemoteCommands,
-  radioToTauriMediaSessionPayload,
-  setTauriMediaSession,
-  setTauriMediaSessionPosition,
-  songToTauriMediaSessionPayload,
-  type TauriMediaPlaybackState,
-  type TauriMediaRemoteCommandEvent,
-  type TauriMediaSessionPayload,
-} from "./tauri-media-session";
 
 const MEDIA_SESSION_COVER_SIZE = "300";
 const REMOVE_DEBOUNCE_MS = 500;
 
-type MediaSessionSong =
-  | ISong
-  | {
-      title: string;
-      artist: string;
-      album: string;
-      coverArt?: string;
-      albumId?: string;
-      duration?: number;
-    };
-
 function isMediaSessionSupported(): boolean {
   if (typeof navigator === "undefined") return false;
-  if (isTauriMediaSessionSupported()) return false;
   if (!("mediaSession" in navigator) || navigator.mediaSession === null)
     return false;
   // When the native playback backend owns the system media session (Electron
@@ -49,48 +33,11 @@ function isMediaSessionSupported(): boolean {
   return true;
 }
 
-function isSafariMediaSession(): boolean {
-  if (typeof navigator === "undefined") return false;
-
-  const { userAgent } = navigator;
-  return (
-    /Safari/.test(userAgent) &&
-    !/Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Android/.test(userAgent)
-  );
-}
-
 let lastArtworkUrl: string | null = null;
 let currentSessionId = 0;
 let removeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-let tauriPlaybackState: TauriMediaPlaybackState = "none";
-let tauriSessionPayload: TauriMediaSessionPayload | null = null;
-let tauriRemoteCleanup: (() => void) | null = null;
-let tauriRemoteListenerPending = false;
-
-function updateTauriSession(payload: TauriMediaSessionPayload) {
-  tauriSessionPayload = { ...payload, artworkData: undefined };
-  setTauriMediaSession(payload);
-}
-
-function patchTauriSession(patch: Partial<TauriMediaSessionPayload>) {
-  if (!tauriSessionPayload) return;
-
-  updateTauriSession({
-    ...tauriSessionPayload,
-    ...patch,
-    playbackState: patch.playbackState ?? tauriPlaybackState,
-  });
-}
 
 function removeMediaSession() {
-  if (isTauriMediaSessionSupported()) {
-    currentSessionId++;
-    tauriPlaybackState = "none";
-    tauriSessionPayload = null;
-    clearTauriMediaSession();
-    return;
-  }
-
   if (!isMediaSessionSupported()) return;
 
   const callStack = new Error().stack?.split("\n").slice(1, 4).join(" | ");
@@ -127,91 +74,18 @@ function cancelRemoveDebounce() {
   }
 }
 
-function readBlobAsBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      resolve(result.split(",", 2)[1] ?? "");
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function resolveTauriArtworkPayload(
-  song: MediaSessionSong,
-): Promise<Partial<TauriMediaSessionPayload> | null> {
-  if (!song.coverArt && !song.albumId) return null;
-
-  const artworkUrl = getCoverArtUrlFromSongPreference({
-    coverArt: song.coverArt,
-    coverArtType: "song",
-    albumId: song.albumId,
-    size: MEDIA_SESSION_COVER_SIZE,
-  });
-  if (!artworkUrl) return null;
-  const cacheKeys = resolveCacheKeys(song.coverArt, "song", song.albumId);
-  const artworkKey = cacheKeys[0] ?? artworkUrl;
-  let sourceUrl = artworkUrl;
-  let shouldRevokeSourceUrl = false;
-
-  for (const key of cacheKeys) {
-    try {
-      const cachedUrl = await cacheManager.getCachedCoverUrl(key);
-      if (cachedUrl) {
-        sourceUrl = cachedUrl;
-        shouldRevokeSourceUrl = cachedUrl.startsWith("blob:");
-        break;
-      }
-    } catch {
-      // ignore and try next key
-    }
-  }
-
-  try {
-    const response = await fetch(sourceUrl);
-    if (!response.ok) return null;
-
-    const blob = await response.blob();
-    return {
-      artworkUrl,
-      artworkData: await readBlobAsBase64(blob),
-      artworkMimeType: blob.type || "image/jpeg",
-      artworkKey,
-    };
-  } catch (error) {
-    logger.error("[TauriMediaSession] Failed to resolve artwork", error);
-    return null;
-  } finally {
-    if (shouldRevokeSourceUrl) {
-      URL.revokeObjectURL(sourceUrl);
-    }
-  }
-}
-
-async function setMediaSession(song: MediaSessionSong) {
-  if (isTauriMediaSessionSupported()) {
-    cancelRemoveDebounce();
-    currentSessionId++;
-    const sessionId = currentSessionId;
-    const playbackState =
-      tauriPlaybackState === "none" ? "playing" : tauriPlaybackState;
-    tauriPlaybackState = playbackState;
-    const payload = songToTauriMediaSessionPayload(song, playbackState);
-    updateTauriSession(payload);
-
-    const artworkPayload = await resolveTauriArtworkPayload(song);
-    if (artworkPayload && sessionId === currentSessionId) {
-      updateTauriSession({
-        ...(tauriSessionPayload ?? payload),
-        ...artworkPayload,
-        playbackState: tauriPlaybackState,
-      });
-    }
-    return;
-  }
-
+async function setMediaSession(
+  song:
+    | ISong
+    | {
+        title: string;
+        artist: string;
+        album: string;
+        coverArt?: string;
+        albumId?: string;
+        duration?: number;
+      },
+) {
   if (!isMediaSessionSupported()) {
     logger.info("[MediaSession] navigator.mediaSession not available");
     return;
@@ -239,7 +113,6 @@ async function setMediaSession(song: MediaSessionSong) {
         album,
         artwork: [],
       });
-      setHandlers();
       logger.info("[MediaSession] Set metadata (no artwork)", {
         title,
         artist,
@@ -248,6 +121,15 @@ async function setMediaSession(song: MediaSessionSong) {
     } catch (error) {
       logger.error("[MediaSession] Failed to set metadata:", error);
     }
+    return;
+  }
+
+  if (isCompanionPreviewId(song.coverArt)) {
+    await setCompanionPreviewArtwork(
+      song.coverArt,
+      { title, artist, album },
+      sessionId,
+    );
     return;
   }
 
@@ -266,7 +148,12 @@ async function setMediaSession(song: MediaSessionSong) {
 
     let artworkFromCache = false;
 
-    const cacheKeys = resolveCacheKeys(song.coverArt, "song", song.albumId);
+    const cacheKeys = resolveCacheKeys(
+      song.coverArt,
+      "song",
+      song.albumId,
+      getSongUsesAlbumCover(song.albumId),
+    );
     for (const key of cacheKeys) {
       try {
         const cachedUrl = await cacheManager.getCachedCoverUrl(key);
@@ -331,7 +218,6 @@ async function setMediaSession(song: MediaSessionSong) {
     navigator.mediaSession.metadata = new MediaMetadata(metadata);
 
     ensurePlaybackStatePlaying();
-    setHandlers();
 
     if (navigator.mediaSession.metadata === null) {
       logger.info("[MediaSession] Metadata was set to null unexpectedly");
@@ -341,19 +227,47 @@ async function setMediaSession(song: MediaSessionSong) {
   }
 }
 
-async function setRadioMediaSession(label: string, radioName: string) {
-  if (isTauriMediaSessionSupported()) {
-    cancelRemoveDebounce();
-    currentSessionId++;
-    const playbackState =
-      tauriPlaybackState === "none" ? "playing" : tauriPlaybackState;
-    tauriPlaybackState = playbackState;
-    updateTauriSession(
-      radioToTauriMediaSessionPayload(label, radioName, playbackState),
-    );
-    return;
-  }
+/**
+ * A Companion preview's artwork never reaches the Media Session by its
+ * Companion URL, which carries the token: a provider URL on another origin
+ * passes as is, the Companion's own artwork as a blob, and otherwise there
+ * is none.
+ */
+async function setCompanionPreviewArtwork(
+  coverArtId: string,
+  base: { title: string; artist: string; album: string },
+  sessionId: number,
+) {
+  try {
+    if (lastArtworkUrl) {
+      URL.revokeObjectURL(lastArtworkUrl);
+      lastArtworkUrl = null;
+    }
+    navigator.mediaSession.metadata = new MediaMetadata({
+      ...base,
+      artwork: [],
+    });
 
+    const publicUrl = companionPreviewPublicArtworkUrl(coverArtId);
+    const src = publicUrl ?? (await loadCompanionPreviewArtwork(coverArtId));
+    if (sessionId !== currentSessionId) {
+      if (src && !publicUrl) URL.revokeObjectURL(src);
+      return;
+    }
+    if (!src) return;
+    if (!publicUrl) lastArtworkUrl = src;
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      ...base,
+      artwork: [{ src }],
+    });
+    ensurePlaybackStatePlaying();
+  } catch (error) {
+    logger.error("[MediaSession] Failed to set preview metadata:", error);
+  }
+}
+
+async function setRadioMediaSession(label: string, radioName: string) {
   if (!isMediaSessionSupported()) return;
 
   cancelRemoveDebounce();
@@ -370,19 +284,12 @@ async function setRadioMediaSession(label: string, radioName: string) {
     navigator.mediaSession.metadata = new MediaMetadata(metadata);
 
     ensurePlaybackStatePlaying();
-    setHandlers();
   } catch (error) {
     logger.error("[MediaSession] Failed to set radio metadata:", error);
   }
 }
 
 function ensurePlaybackStatePlaying() {
-  if (isTauriMediaSessionSupported()) {
-    tauriPlaybackState = "playing";
-    patchTauriSession({ playbackState: "playing" });
-    return;
-  }
-
   if (!isMediaSessionSupported()) return;
   const prevState = navigator.mediaSession.playbackState;
   const hadPendingRemove = !!removeDebounceTimer;
@@ -396,18 +303,6 @@ function ensurePlaybackStatePlaying() {
 }
 
 function setPlaybackState(state: boolean | null) {
-  if (isTauriMediaSessionSupported()) {
-    tauriPlaybackState = state === null ? "none" : state ? "playing" : "paused";
-    if (tauriPlaybackState === "none") {
-      currentSessionId++;
-      tauriSessionPayload = null;
-      clearTauriMediaSession();
-      return;
-    }
-    patchTauriSession({ playbackState: tauriPlaybackState });
-    return;
-  }
-
   if (!isMediaSessionSupported()) return;
 
   try {
@@ -442,34 +337,6 @@ function setPositionState(
   position: number,
   playbackRate = 1.0,
 ) {
-  if (isTauriMediaSessionSupported()) {
-    if (!isValidDuration(duration)) {
-      logger.info("[MediaSession] Invalid duration:", duration);
-      return;
-    }
-    if (typeof position !== "number" || position < 0) {
-      logger.info("[MediaSession] Invalid position:", position);
-      return;
-    }
-    const clampedPosition = Math.min(position, duration);
-    const durationChanged = tauriSessionPayload?.duration !== duration;
-    tauriSessionPayload = {
-      ...tauriSessionPayload,
-      duration,
-      position: clampedPosition,
-      playbackState: tauriPlaybackState,
-    };
-    if (durationChanged) {
-      updateTauriSession(tauriSessionPayload);
-    } else {
-      setTauriMediaSessionPosition({
-        position: clampedPosition,
-        playbackState: tauriPlaybackState,
-      });
-    }
-    return;
-  }
-
   if (!isMediaSessionSupported()) return;
 
   if (!isValidDuration(duration)) {
@@ -504,110 +371,7 @@ function setPositionState(
   }
 }
 
-function handleTauriRemoteCommand(event: TauriMediaRemoteCommandEvent) {
-  logger.info(`[TauriMediaSession.handler] action=${event.command}`);
-
-  const state = usePlayerStore.getState();
-  const { active, sendCommand } = state.remoteControl;
-
-  switch (event.command) {
-    case "play":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.PLAY);
-      } else if (!state.playerState.isPlaying) {
-        state.actions.setPlayingState(true);
-      }
-      return;
-    case "pause":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.PAUSE);
-      } else if (state.playerState.isPlaying) {
-        state.actions.setPlayingState(false);
-      }
-      return;
-    case "togglePlayPause":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.PLAY_PAUSE);
-      } else {
-        state.actions.togglePlayPause();
-      }
-      return;
-    case "next":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.NEXT);
-      } else {
-        state.actions.playNextSong();
-      }
-      return;
-    case "previous":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.PREVIOUS);
-      } else {
-        state.actions.playPrevSong();
-      }
-      return;
-    case "seek": {
-      const position = Math.max(0, event.position ?? 0);
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.SEEK, { seconds: position });
-        return;
-      }
-
-      const audioRef =
-        state.playerState.mediaType === "radio"
-          ? state.playerState.radioPlayerRef
-          : state.playerState.audioPlayerRef;
-      if (audioRef) {
-        Promise.resolve(seekPlaybackTarget(audioRef, position)).catch(
-          (error) => {
-            logger.error("[TauriMediaSession] Failed to seek playback", error);
-          },
-        );
-      }
-      state.actions.setProgress(position, true);
-      if (isValidDuration(state.playerState.currentDuration)) {
-        setPositionState(state.playerState.currentDuration, position);
-      }
-      return;
-    }
-    case "stop":
-      if (active && sendCommand) {
-        sendCommand(LanControlMessageType.PAUSE);
-        sendCommand(LanControlMessageType.CLEAR_QUEUE);
-      } else {
-        state.actions.clearPlayerState();
-      }
-      return;
-    case "like":
-      state.actions.starCurrentSong();
-      return;
-    case "shuffle":
-      state.actions.toggleShuffle();
-      return;
-  }
-}
-
 function setHandlers() {
-  if (isTauriMediaSessionSupported()) {
-    if (tauriRemoteCleanup || tauriRemoteListenerPending) return;
-
-    tauriRemoteListenerPending = true;
-    listenTauriMediaRemoteCommands(handleTauriRemoteCommand)
-      .then((cleanup) => {
-        tauriRemoteCleanup = cleanup;
-      })
-      .catch((error) => {
-        logger.error(
-          "[TauriMediaSession] Failed to set remote handlers",
-          error,
-        );
-      })
-      .finally(() => {
-        tauriRemoteListenerPending = false;
-      });
-    return;
-  }
-
   if (!isMediaSessionSupported()) {
     logger.info("[MediaSession] Cannot set handlers: API not supported");
     return;
@@ -620,37 +384,12 @@ function setHandlers() {
   try {
     logger.info("[MediaSession] Setting up action handlers");
 
-    const playPrevious = () => {
-      const state = usePlayerStore.getState();
-      if (state.remoteControl.active && state.remoteControl.sendCommand) {
-        state.remoteControl.sendCommand(LanControlMessageType.PREVIOUS);
-      } else {
-        state.actions.playPrevSong();
-      }
-    };
-
-    const playNext = () => {
-      const state = usePlayerStore.getState();
-      if (state.remoteControl.active && state.remoteControl.sendCommand) {
-        state.remoteControl.sendCommand(LanControlMessageType.NEXT);
-      } else {
-        state.actions.playNextSong();
-      }
-    };
-
-    if (isSafariMediaSession()) {
-      mediaSession.setActionHandler("seekbackward", null);
-      mediaSession.setActionHandler("seekforward", null);
-    } else {
-      mediaSession.setActionHandler("seekbackward", () => {
-        logger.info("[MediaSession.handler] action=seekbackward→previous");
-        playPrevious();
-      });
-      mediaSession.setActionHandler("seekforward", () => {
-        logger.info("[MediaSession.handler] action=seekforward→next");
-        playNext();
-      });
-    }
+    // Disabled intentionally: on iOS, these handlers override the track
+    // skip buttons (previoustrack/nexttrack) on lock screen and Control
+    // Center, making it impossible to skip tracks. Leave as null to
+    // preserve skip functionality.
+    mediaSession.setActionHandler("seekbackward", null);
+    mediaSession.setActionHandler("seekforward", null);
 
     mediaSession.setActionHandler("stop", () => {
       logger.info("[MediaSession.handler] action=stop");
@@ -685,12 +424,22 @@ function setHandlers() {
 
     mediaSession.setActionHandler("previoustrack", () => {
       logger.info("[MediaSession.handler] action=previoustrack");
-      playPrevious();
+      const state = usePlayerStore.getState();
+      if (state.remoteControl.active && state.remoteControl.sendCommand) {
+        state.remoteControl.sendCommand(LanControlMessageType.PREVIOUS);
+      } else {
+        state.actions.playPrevSong();
+      }
     });
 
     mediaSession.setActionHandler("nexttrack", () => {
       logger.info("[MediaSession.handler] action=nexttrack");
-      playNext();
+      const state = usePlayerStore.getState();
+      if (state.remoteControl.active && state.remoteControl.sendCommand) {
+        state.remoteControl.sendCommand(LanControlMessageType.NEXT);
+      } else {
+        state.actions.playNextSong();
+      }
     });
 
     mediaSession.setActionHandler("seekto", (details) => {

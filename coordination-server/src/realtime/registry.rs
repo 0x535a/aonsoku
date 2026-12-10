@@ -14,7 +14,7 @@ use parking_lot::RwLock;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::protocol::{ConnectionId, ConnectionSeq, DeviceId, Envelope, MessageId};
+use crate::protocol::{CapabilitySet, ConnectionId, ConnectionSeq, DeviceId, Envelope, MessageId};
 
 const COMMAND_ACK_ROUTE_TTL: Duration = Duration::from_secs(30);
 
@@ -25,6 +25,8 @@ pub struct DeviceConnection {
     pub account_id: Uuid,
     pub tx: mpsc::UnboundedSender<Envelope>,
     pub last_seq: ConnectionSeq,
+    /// Capabilities negotiated on this connection's `hello`; none until then.
+    pub negotiated: CapabilitySet,
 }
 
 /// Registry of all active connections, indexed by device id.
@@ -60,29 +62,46 @@ impl ConnectionRegistry {
         let device_id = conn.device_id;
         let connection_id = conn.connection_id;
         let account_id = conn.account_id;
-        self.by_device.write().insert(device_id, conn);
-        self.by_connection.write().insert(connection_id, device_id);
-        self.by_account
-            .write()
-            .entry(account_id)
-            .or_default()
-            .push(device_id);
+        let mut devices = self.by_device.write();
+        let mut connections = self.by_connection.write();
+        if let Some(previous) = devices.insert(device_id, conn) {
+            connections.remove(&previous.connection_id);
+        }
+        connections.insert(connection_id, device_id);
+        let mut accounts = self.by_account.write();
+        let list = accounts.entry(account_id).or_default();
+        if !list.contains(&device_id) {
+            list.push(device_id);
+        }
     }
 
     /// Unregister a connection by device id.
     pub fn unregister(&self, device_id: DeviceId) {
-        if let Some(conn) = self.by_device.write().remove(&device_id) {
+        self.remove_connection(device_id, None);
+    }
+
+    pub fn unregister_if_current(&self, device_id: DeviceId, connection_id: ConnectionId) -> bool {
+        self.remove_connection(device_id, Some(connection_id))
+    }
+
+    fn remove_connection(&self, device_id: DeviceId, expected: Option<ConnectionId>) -> bool {
+        let mut devices = self.by_device.write();
+        if expected
+            .is_some_and(|id| devices.get(&device_id).map(|conn| conn.connection_id) != Some(id))
+        {
+            return false;
+        }
+        if let Some(conn) = devices.remove(&device_id) {
             self.by_connection.write().remove(&conn.connection_id);
             if let Some(list) = self.by_account.write().get_mut(&conn.account_id) {
                 list.retain(|d| *d != device_id);
             }
         }
-        // Clear any active-control marker so a disconnecting controller does
-        // not keep another device locked out (design §10 exclusivity).
         self.controller_of.write().remove(&device_id);
         self.command_ack_routes.write().retain(|_, route| {
             route.source_device_id != device_id && route.target_device_id != device_id
         });
+        true
     }
 
     /// Send an envelope to a device if online.
@@ -101,6 +120,39 @@ impl ConnectionRegistry {
             .get(&account_id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Record what a connection negotiated on `hello`. Ignored when the
+    /// device has since reconnected on another connection.
+    pub fn set_negotiated(
+        &self,
+        device_id: DeviceId,
+        connection_id: ConnectionId,
+        negotiated: CapabilitySet,
+    ) {
+        if let Some(conn) = self.by_device.write().get_mut(&device_id) {
+            if conn.connection_id == connection_id {
+                conn.negotiated = negotiated;
+            }
+        }
+    }
+
+    /// Online devices of an account whose connection negotiated `capability`.
+    pub fn online_devices_with_capability(
+        &self,
+        account_id: Uuid,
+        capability: CapabilitySet,
+    ) -> Vec<DeviceId> {
+        let online = self.online_devices_for_account(account_id);
+        let devices = self.by_device.read();
+        online
+            .into_iter()
+            .filter(|id| {
+                devices
+                    .get(id)
+                    .is_some_and(|conn| conn.negotiated.has(capability))
+            })
+            .collect()
     }
 
     /// Check if a device is currently connected.
@@ -193,6 +245,32 @@ mod tests {
     use super::*;
     use crate::protocol::{Payload, PROTOCOL_VERSION};
 
+    #[test]
+    fn old_socket_cannot_unregister_a_reconnected_device() {
+        let registry = ConnectionRegistry::new();
+        let device_id = Uuid::new_v4();
+        let account_id = Uuid::new_v4();
+        let previous = Uuid::new_v4();
+        let current = Uuid::new_v4();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        for connection_id in [previous, current] {
+            registry.register(DeviceConnection {
+                connection_id,
+                device_id,
+                account_id,
+                tx: tx.clone(),
+                last_seq: 0,
+                negotiated: CapabilitySet::NONE,
+            });
+        }
+        assert!(!registry.unregister_if_current(device_id, previous));
+        assert_eq!(registry.connection_id_for(device_id), Some(current));
+        assert_eq!(
+            registry.online_devices_for_account(account_id),
+            vec![device_id]
+        );
+    }
+
     fn make_env() -> Envelope {
         Envelope {
             version: PROTOCOL_VERSION,
@@ -220,6 +298,7 @@ mod tests {
             account_id: acc,
             tx,
             last_seq: 0,
+            negotiated: CapabilitySet::NONE,
         };
         reg.register(conn);
         assert!(reg.is_online(dev));
@@ -245,6 +324,7 @@ mod tests {
                 account_id: acc,
                 tx,
                 last_seq: 0,
+                negotiated: CapabilitySet::NONE,
             });
         }
         let online = reg.online_devices_for_account(acc);
@@ -264,6 +344,7 @@ mod tests {
             account_id: acc,
             tx,
             last_seq: 0,
+            negotiated: CapabilitySet::NONE,
         });
         reg.begin_control(controller, controlled);
         assert!(reg.is_controlling(controller));
@@ -284,6 +365,7 @@ mod tests {
             account_id: acc,
             tx,
             last_seq: 0,
+            negotiated: CapabilitySet::NONE,
         });
         reg.begin_control(controller, controlled);
         assert!(reg.is_controlling(controller));
@@ -307,6 +389,7 @@ mod tests {
             account_id: acc,
             tx,
             last_seq: 0,
+            negotiated: CapabilitySet::NONE,
         });
 
         reg.remember_command_ack_route(message_id, source, target);
@@ -332,6 +415,7 @@ mod tests {
             account_id: acc,
             tx,
             last_seq: 0,
+            negotiated: CapabilitySet::NONE,
         });
 
         reg.remember_command_ack_route(message_id, source, target);

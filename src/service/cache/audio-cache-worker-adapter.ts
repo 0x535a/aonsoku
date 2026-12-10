@@ -17,7 +17,6 @@ import { libraryDb } from "@/store/library-db";
 import type { CachedItemMeta, CacheTask } from "@/types/cache";
 import type { AuthType } from "@/types/serverConfig";
 import { getRuntime } from "@/utils/capabilities";
-import { listenTauriEvent } from "@/utils/tauri";
 import type { AudioDownloadService } from "./contracts";
 import {
   isNativeCacheAdapterAvailable,
@@ -220,9 +219,6 @@ class MainThreadAudioCacheEngine implements AudioCacheDownloader {
       blob,
       contentType,
     );
-    if (!nativeFile && runtime === "tauri") {
-      throw new Error("Tauri native audio cache is unavailable");
-    }
     if (!nativeFile) {
       await cacheStorage.put(key, blob, contentType);
     }
@@ -485,9 +481,6 @@ try {
   if (usesNativeAudioPlugin) {
     audioCacheService = new MainThreadAudioCacheEngine();
     setupStreamCacheListener();
-  } else if (runtime === "tauri") {
-    audioCacheService = new MainThreadAudioCacheEngine();
-    setupTauriStreamCacheListener();
   } else if (typeof Worker !== "undefined") {
     audioCacheService = new AudioCacheWorkerAdapter();
   } else {
@@ -533,24 +526,6 @@ function setupStreamCacheListener(): void {
   availability.plugin.addListener("streamCacheCompleted", (event) => {
     recordStreamCacheCompleted(event.songId, event.sizeBytes);
   });
-}
-
-/**
- * Tauri counterpart of {@link setupStreamCacheListener}: the desktop audio
- * engine caches a stream to disk while playing it (mirroring the iOS/Android
- * `startBackgroundCache`) and emits `desktop-audio-stream-cache-completed`
- * on completion. Reflect it into the web cache index so the UI shows the song
- * as cached without waiting for the next `resolveAudioFile()` lazy discovery.
- */
-function setupTauriStreamCacheListener(): void {
-  listenTauriEvent<{ songId: string; sizeBytes: number }>(
-    "desktop-audio-stream-cache-completed",
-    (event) => {
-      const { songId, sizeBytes } = event.payload;
-      if (!songId) return;
-      recordStreamCacheCompleted(songId, sizeBytes);
-    },
-  );
 }
 
 export { audioCacheService };

@@ -1,3 +1,4 @@
+import { isCompanionPreviewId } from "@aonsoku/core/companion-shared";
 import type { CachedItemMeta } from "@/types/cache";
 import { audioKey } from "../cache-keys";
 import type {
@@ -25,9 +26,7 @@ export interface CacheAudioSourceResolverOptions {
   metadata: CacheMetadataPersistence;
   urlResolver: CacheAudioUrlResolver;
   nativeFileResolver?: NativeFileResolver;
-  isNativeCacheAvailable?: () => boolean;
   blobUrls: BlobUrlAdapter;
-  preferStreamOverBlob?: boolean;
   now?: () => number;
 }
 
@@ -89,9 +88,7 @@ export class CacheAudioSourceResolver implements AudioSourceResolver {
   private readonly metadata: CacheMetadataPersistence;
   private readonly urlResolver: CacheAudioUrlResolver;
   private readonly nativeFileResolver?: NativeFileResolver;
-  private readonly isNativeCacheAvailable: () => boolean;
   private readonly blobUrls: BlobUrlAdapter;
-  private readonly preferStreamOverBlob: boolean;
   private readonly now: () => number;
 
   constructor(options: CacheAudioSourceResolverOptions) {
@@ -100,17 +97,17 @@ export class CacheAudioSourceResolver implements AudioSourceResolver {
     this.metadata = options.metadata;
     this.urlResolver = options.urlResolver;
     this.nativeFileResolver = options.nativeFileResolver;
-    this.isNativeCacheAvailable =
-      options.isNativeCacheAvailable ?? (() => true);
     this.blobUrls = options.blobUrls;
-    this.preferStreamOverBlob = options.preferStreamOverBlob ?? false;
     this.now = options.now ?? Date.now;
   }
 
   async resolveSongSource(songId: string): Promise<AudioSourceDescriptor> {
-    const nativeFile = this.isNativeCacheAvailable()
-      ? await this.nativeFileResolver?.resolveAudioFile(songId)
-      : null;
+    // Companion previews are never cached: they always stream.
+    if (isCompanionPreviewId(songId)) {
+      return createStreamSource(songId, this.urlResolver);
+    }
+
+    const nativeFile = await this.nativeFileResolver?.resolveAudioFile(songId);
     if (nativeFile) {
       await this.ensureNativeFileIndexed(nativeFile);
       return {
@@ -120,9 +117,7 @@ export class CacheAudioSourceResolver implements AudioSourceResolver {
       };
     }
 
-    const nativeCache = this.isNativeCacheAvailable()
-      ? nativeCacheAdapter(this.nativeFileResolver)
-      : null;
+    const nativeCache = nativeCacheAdapter(this.nativeFileResolver);
     if (nativeCache) {
       const blob = await this.getCachedBlobAndEnsureIndexed(songId);
       if (blob) {
@@ -140,10 +135,6 @@ export class CacheAudioSourceResolver implements AudioSourceResolver {
       }
     }
 
-    if (this.preferStreamOverBlob) {
-      return createStreamSource(songId, this.urlResolver);
-    }
-
     const blobSource = await this.resolveCachedBlobSource(songId);
     return blobSource ?? createStreamSource(songId, this.urlResolver);
   }
@@ -155,6 +146,7 @@ export class CacheAudioSourceResolver implements AudioSourceResolver {
   async resolveCachedBlobSource(
     songId: string,
   ): Promise<BlobAudioSource | null> {
+    if (isCompanionPreviewId(songId)) return null;
     const blob = await this.getCachedBlobAndEnsureIndexed(songId);
     if (!blob) return null;
 

@@ -17,9 +17,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/utils/capabilities", () => ({ getRuntime: () => mocks.runtime }));
-vi.mock("@/native/artwork/tauri", () => ({
-  isMacArtworkAvailable: () => false,
-}));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isPluginAvailable: () => mocks.installed },
 }));
@@ -34,7 +31,7 @@ describe("iOS artwork preferences extension", () => {
     vi.clearAllMocks();
   });
 
-  it.each(["web", "electron", "tauri", "capacitor-android"])(
+  it.each(["web", "electron", "capacitor-android"])(
     "does not call unsupported native methods on %s",
     (runtime) => {
       mocks.runtime = runtime;

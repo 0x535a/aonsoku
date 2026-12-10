@@ -1,31 +1,34 @@
-import {
-  DiscAlbumIcon,
-  HeartIcon,
-  ListMusicIcon,
-  Mic2Icon,
-  Music2Icon,
-  RadioIcon,
-} from "lucide-react";
+import { ListMusicIcon } from "lucide-react";
 import { ElementType } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { MobilePageHeader } from "@/app/components/header/mobile-page-header";
-import { EmptyPlaylistsMessage } from "@/app/components/playlist/empty-message";
-import { offlineData, useOfflineQuery } from "@/lib/offlineQueryClient";
+import { FavoritesArtwork } from "@/app/components/playlist/favorites-artwork";
+import { useDisplayedPlaylists } from "@/app/hooks/use-displayed-playlists";
+import {
+  SidebarItems,
+  useLibraryCategories,
+  useMainMenuItems,
+} from "@/app/layout/sidebar-items";
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/routes/routesList";
-import { subsonic } from "@/service/subsonic";
-import { useAppPages } from "@/store/app.store";
-import { queryKeys } from "@/utils/queryKeys";
+import { FAVORITES_PLAYLIST_ID } from "@/types/responses/playlist";
 
 interface LibraryRowProps {
   icon: ElementType;
   label: string;
   to: string;
   active?: boolean;
+  favorites?: boolean;
 }
 
-function LibraryRow({ icon: Icon, label, to, active }: LibraryRowProps) {
+function LibraryRow({
+  icon: Icon,
+  label,
+  to,
+  active,
+  favorites,
+}: LibraryRowProps) {
   return (
     <Link
       to={to}
@@ -35,7 +38,11 @@ function LibraryRow({ icon: Icon, label, to, active }: LibraryRowProps) {
       )}
     >
       <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-border">
-        <Icon className="size-5" />
+        {favorites ? (
+          <FavoritesArtwork className="rounded-lg" />
+        ) : (
+          <Icon className="size-5" />
+        )}
       </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </Link>
@@ -45,45 +52,24 @@ function LibraryRow({ icon: Icon, label, to, active }: LibraryRowProps) {
 export default function MobileLibrary() {
   const { t } = useTranslation();
   const location = useLocation();
-  const { hideRadiosSection } = useAppPages();
-
-  const { data: playlists } = useOfflineQuery(
-    [...queryKeys.playlist.all],
-    subsonic.playlists.getAll,
-    { offlineFn: offlineData.playlists },
+  const { visible } = useLibraryCategories();
+  // Companion has no tab of its own on phones; it joins the Library rows
+  // once a Companion Server is set up.
+  const companion = useMainMenuItems().find(
+    (item) => item.id === SidebarItems.Companion,
   );
 
-  const libraryLinks = [
-    {
-      icon: Mic2Icon,
-      label: t("sidebar.artists"),
-      to: ROUTES.LIBRARY.ARTISTS,
-    },
-    {
-      icon: Music2Icon,
-      label: t("sidebar.songs"),
-      to: ROUTES.LIBRARY.SONGS,
-    },
-    {
-      icon: DiscAlbumIcon,
-      label: t("sidebar.albums"),
-      to: ROUTES.LIBRARY.ALBUMS,
-    },
-    {
-      icon: HeartIcon,
-      label: t("sidebar.favorites"),
-      to: ROUTES.LIBRARY.FAVORITES,
-    },
-    ...(hideRadiosSection
-      ? []
-      : [
-          {
-            icon: RadioIcon,
-            label: t("sidebar.radios"),
-            to: ROUTES.LIBRARY.RADIOS,
-          },
-        ]),
-  ];
+  const playlists = useDisplayedPlaylists();
+
+  // The categories the user keeps, in their order, as the sidebar's edit
+  // mode arranges them.
+  const libraryLinks = [...visible, ...(companion ? [companion] : [])].map(
+    (item) => ({
+      icon: item.icon,
+      label: t(item.title),
+      to: item.route,
+    }),
+  );
 
   return (
     <div className="w-full flex flex-col">
@@ -109,23 +95,19 @@ export default function MobileLibrary() {
           <h2 className="text-lg font-semibold px-1">
             {t("sidebar.playlists")}
           </h2>
-          {playlists !== undefined && playlists.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              {playlists.map((playlist) => (
-                <LibraryRow
-                  key={playlist.id}
-                  icon={ListMusicIcon}
-                  label={playlist.name}
-                  to={ROUTES.PLAYLIST.PAGE(playlist.id)}
-                  active={
-                    location.pathname === ROUTES.PLAYLIST.PAGE(playlist.id)
-                  }
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyPlaylistsMessage />
-          )}
+
+          <div className="flex flex-col gap-1">
+            {playlists.map((playlist) => (
+              <LibraryRow
+                key={playlist.id}
+                icon={ListMusicIcon}
+                favorites={playlist.id === FAVORITES_PLAYLIST_ID}
+                label={playlist.name}
+                to={ROUTES.PLAYLIST.PAGE(playlist.id)}
+                active={location.pathname === ROUTES.PLAYLIST.PAGE(playlist.id)}
+              />
+            ))}
+          </div>
         </div>
       </div>
     </div>

@@ -1,6 +1,8 @@
 import randomCSSHexColor from "@chriscodesthings/random-css-hex-color";
+import { motion } from "framer-motion";
 import { AudioLines, Maximize2 } from "lucide-react";
 import {
+  type CSSProperties,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -12,11 +14,17 @@ import { Fragment } from "react/jsx-runtime";
 import { useTranslation } from "react-i18next";
 import { Link, type LinkProps } from "react-router-dom";
 
+import { CompanionPreviewBadge } from "@/app/components/companion/preview-badge";
 import { CachedImage } from "@/app/components/cover-image/cached-image";
 import FullscreenMode from "@/app/components/fullscreen/page";
 import { ScrollingText } from "@/app/components/scrolling-text/scrolling-text";
 
 import { useIsMobile } from "@/app/hooks/use-mobile";
+import {
+  TRACK_SWIPE_SPACING,
+  type TrackSwipeStrip,
+} from "@/app/hooks/use-track-swipe";
+import { isCompanionPreviewId } from "@/companion/preview-song";
 import { cn } from "@/lib/utils";
 import { openFullscreenPlayerWithHistory } from "@/routes/fullscreenRouter";
 import { ROUTES } from "@/routes/routesList";
@@ -104,7 +112,13 @@ function TouchGuardedLink({
   );
 }
 
-export function TrackInfo({ song }: { song: ISong | undefined }) {
+interface TrackInfoProps {
+  song: ISong | undefined;
+  /** Slides the title and artists to page through songs. */
+  swipe?: TrackSwipeStrip;
+}
+
+export function TrackInfo({ song, swipe }: TrackInfoProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { setCurrentSongColor } = useSongColor();
@@ -134,13 +148,13 @@ export function TrackInfo({ song }: { song: ISong | undefined }) {
   if (!song) {
     return (
       <Fragment>
-        <div className="w-12 h-12 md:w-[70px] md:h-[70px] flex justify-center items-center bg-muted rounded">
+        <div className="flex size-12 shrink-0 items-center justify-center rounded bg-muted md:rounded-[10px]">
           <AudioLines
             data-testid="song-no-playing-icon"
             className="size-5 md:size-6"
           />
         </div>
-        <div className="flex flex-col justify-center">
+        <div className="ml-1 flex w-full flex-col justify-center overflow-hidden">
           <span
             className="text-xs md:text-sm font-medium"
             data-testid="song-no-playing-label"
@@ -152,10 +166,16 @@ export function TrackInfo({ song }: { song: ISong | undefined }) {
     );
   }
 
+  // While a swipe moves the titles, they show the song it started on.
+  const titleSong = swipe?.current ?? song;
+
   return (
     <Fragment>
-      <div className="group relative" data-native-song-id={song.id}>
-        <div className="w-12 h-12 md:w-[70px] md:h-[70px] md:min-w-[70px] md:max-w-[70px] aspect-square bg-cover bg-center bg-skeleton rounded overflow-hidden shadow-md">
+      <div className="group relative">
+        <div
+          className="size-12 shrink-0 aspect-square bg-cover bg-center bg-skeleton rounded overflow-hidden shadow-md md:rounded-[10px]"
+          data-player-bar-artwork=""
+        >
           <CachedImage
             key={song.id}
             id="track-song-image"
@@ -172,6 +192,7 @@ export function TrackInfo({ song }: { song: ISong | undefined }) {
             onError={handleError}
           />
         </div>
+        <CompanionPreviewBadge songId={song.id} />
         <FullscreenMode
           open={fullscreenPlayerOpen}
           onOpenChange={(open) => {
@@ -179,7 +200,7 @@ export function TrackInfo({ song }: { song: ISong | undefined }) {
           }}
         >
           <div
-            className="hidden md:flex absolute inset-0 items-center justify-center bg-black/0 group-hover-supported:bg-black/40 cursor-pointer rounded"
+            className="hidden md:flex absolute inset-0 items-center justify-center bg-black/0 group-hover-supported:bg-black/40 cursor-pointer rounded md:rounded-[10px]"
             tabIndex={-1}
             data-testid="track-fullscreen-button"
           >
@@ -188,34 +209,96 @@ export function TrackInfo({ song }: { song: ISong | undefined }) {
         </FullscreenMode>
       </div>
       <div className="flex flex-col justify-center w-full overflow-hidden ml-1">
-        <ScrollingText loop={2} pauseOnHover>
-          {isMobile ? (
-            <span
-              className="text-xs md:text-sm font-medium"
-              data-testid="track-title"
-            >
-              {song.title}
-            </span>
-          ) : (
-            <TouchGuardedLink
-              to={ROUTES.ALBUM.PAGE(song.albumId)}
-              tabIndex={-1}
-            >
+        <TrackTitlesStrip swipe={swipe}>
+          <ScrollingText loop={2} pauseOnHover>
+            {/* A Companion preview has no album to open. */}
+            {isMobile || isCompanionPreviewId(titleSong.id) ? (
               <span
-                className={cn(
-                  "text-xs md:text-sm font-medium",
-                  "hover-supported:underline cursor-pointer",
-                )}
+                className="text-xs md:text-sm font-medium"
                 data-testid="track-title"
               >
-                {song.title}
+                {titleSong.title}
               </span>
-            </TouchGuardedLink>
-          )}
-        </ScrollingText>
-        <TrackInfoArtistsLinks disableNavigation={isMobile} song={song} />
+            ) : (
+              <TouchGuardedLink
+                to={ROUTES.ALBUM.PAGE(titleSong.albumId)}
+                tabIndex={-1}
+              >
+                <span
+                  className={cn(
+                    "text-xs md:text-sm font-medium",
+                    "hover-supported:underline cursor-pointer",
+                  )}
+                  data-testid="track-title"
+                >
+                  {titleSong.title}
+                </span>
+              </TouchGuardedLink>
+            )}
+          </ScrollingText>
+          <TrackInfoArtistsLinks
+            disableNavigation={isMobile}
+            song={titleSong}
+          />
+        </TrackTitlesStrip>
       </div>
     </Fragment>
+  );
+}
+
+type TrackTitlesStripProps = {
+  swipe?: TrackSwipeStrip;
+  children: ReactNode;
+};
+
+/**
+ * The title and artists, with the previous and next songs' beside them out
+ * of sight, 32 points apart as on iOS, for a swipe to slide in.
+ */
+function TrackTitlesStrip({ swipe, children }: TrackTitlesStripProps) {
+  if (!swipe) return <>{children}</>;
+
+  return (
+    <div ref={swipe.viewportRef} className="relative w-full overflow-hidden">
+      <motion.div className="relative flex flex-col" style={{ x: swipe.x }}>
+        {children}
+        {swipe.previous && (
+          <AdjacentTrackTitles
+            song={swipe.previous}
+            style={{ right: `calc(100% + ${TRACK_SWIPE_SPACING}px)` }}
+          />
+        )}
+        {swipe.next && (
+          <AdjacentTrackTitles
+            song={swipe.next}
+            style={{ left: `calc(100% + ${TRACK_SWIPE_SPACING}px)` }}
+          />
+        )}
+      </motion.div>
+    </div>
+  );
+}
+
+function AdjacentTrackTitles({
+  song,
+  style,
+}: {
+  song: ISong;
+  style: CSSProperties;
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute top-0 flex w-full flex-col"
+      style={style}
+    >
+      <span className="truncate text-xs font-medium md:text-sm">
+        {song.title}
+      </span>
+      <span className="truncate text-[10px] text-muted-foreground md:text-xs">
+        {song.artist}
+      </span>
+    </div>
   );
 }
 

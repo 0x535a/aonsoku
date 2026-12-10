@@ -36,7 +36,7 @@ struct DownloadsView: View {
                 case .songs: DownloadedSongs()
                 }
             }
-            .appSafeAreaBar(edge: .top) {
+            .appPinnedTopBar {
                 VStack(spacing: 10) {
                     Picker(t("offline.badge.downloaded"), selection: $kind) {
                         ForEach(Kind.allCases) { kind in
@@ -59,10 +59,9 @@ struct DownloadsView: View {
                 .animation(.smooth, value: downloads.activeDownloads.isEmpty)
             }
             .themedBackground()
-            .navigationTitle(t("offline.badge.downloaded"))
             // A large title would sit under the blur of the bar holding the
             // picker, so the title stays inline.
-            .navigationBarTitleDisplayMode(.inline)
+            .padListNavigationChrome(t("offline.badge.downloaded"), displayMode: .inline)
         }
     }
 }
@@ -106,7 +105,7 @@ private struct DownloadedAlbums: View {
             DownloadedItems(emptyTitle: t("native.downloads.noAlbums"), systemImage: "square.stack") {
                 await downloads.downloadedAlbums()
             } content: { albums in
-                ScrollView {
+                AppPageScroll {
                     TileGrid {
                         WithPerceptionTracking {
                             ForEach(albums) { album in
@@ -119,6 +118,7 @@ private struct DownloadedAlbums: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
                 }
+                .padSidebarPageHeading(t("offline.badge.downloaded"), keepsTitle: true)
             }
         }
     }
@@ -133,7 +133,7 @@ private struct DownloadedPlaylists: View {
             DownloadedItems(emptyTitle: t("native.downloads.noPlaylists"), systemImage: "music.note.list") {
                 await downloads.downloadedPlaylists()
             } content: { playlists in
-                ScrollView {
+                AppPageScroll {
                     TileGrid {
                         WithPerceptionTracking {
                             ForEach(playlists) { playlist in
@@ -146,6 +146,7 @@ private struct DownloadedPlaylists: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
                 }
+                .padSidebarPageHeading(t("offline.badge.downloaded"), keepsTitle: true)
             }
         }
     }
@@ -156,12 +157,14 @@ private struct DownloadedSongs: View {
     @Environment(DownloadsStore.self) private var downloads
     @Environment(Localizer.self) private var t
 
+    @State private var selection = Set<SongRowTag>()
+
     var body: some View {
         WithPerceptionTracking {
             DownloadedItems(emptyTitle: t("native.downloads.noSongs"), systemImage: "music.note") {
                 await downloads.downloadedSongs()
             } content: { songs in
-                List {
+                AppList(selection: $selection) {
                     if !songs.isEmpty {
                         PlayShuffleButtons {
                             player.play(songs, sourceName: title)
@@ -174,25 +177,44 @@ private struct DownloadedSongs: View {
                     }
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                         WithPerceptionTracking {
-                            SongRow(song: song, isFirst: index == 0, isLast: index == songs.count - 1) {
+                            let tag = SongRowTag(position: index)
+                            SongRow(
+                                song: song,
+                                isFirst: index == 0,
+                                isLast: index == songs.count - 1,
+                                isSelected: selection.contains(tag)
+                            ) {
                                 player.play(songs, startingAt: index, sourceName: title)
                             }
-                            .swipeActions(edge: .trailing) {
-                                // The row leaves when the download index changes.
-                                Button {
-                                    Task { await downloads.remove(songIds: [song.id]) }
-                                } label: {
-                                    Label(t("options.removeDownload"), systemImage: "trash")
-                                }
-                                .tint(.red)
-                            }
                             .themedRow(plain: true)
+                            .tag(tag)
                         }
                     }
                 }
-                .listStyle(.plain)
+                .appSelectableListStyle()
+                .padSidebarPageHeading(title, keepsTitle: true)
+                .appSelectionMenu(forSelectionType: SongRowTag.self) { tags in
+                    SongSelectionMenuItems(songs: Self.songs(songs, at: tags)) {
+                        if let first = tags.map(\.position).min() {
+                            player.play(songs, startingAt: first, sourceName: title)
+                        }
+                    }
+                } primaryAction: { tags in
+                    if let first = tags.map(\.position).min() {
+                        player.play(songs, startingAt: first, sourceName: title)
+                    }
+                }
+                .appDeleteCommand(perform: selection.isEmpty ? nil : {
+                    let ids = Self.songs(songs, at: selection).map(\.id)
+                    selection.removeAll()
+                    Task { await downloads.remove(songIds: ids) }
+                })
             }
         }
+    }
+
+    private static func songs(_ songs: [Song], at tags: Set<SongRowTag>) -> [Song] {
+        tags.map(\.position).sorted().compactMap { songs.indices.contains($0) ? songs[$0] : nil }
     }
 
     private var title: String {

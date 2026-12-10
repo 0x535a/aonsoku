@@ -12,6 +12,7 @@ import {
   usePlayerCurrentSong,
   usePlayerCurrentSongIndex,
   usePlayerDuration,
+  usePlayerIsBuffering,
   usePlayerIsPlaying,
   usePlayerIsTransitioning,
   usePlayerMediaType,
@@ -22,12 +23,21 @@ import { appName } from "@/utils/appName";
 import {
   getCoverArtUrlFromSongPreference,
   getSongCoverArtId,
+  useSongUsesAlbumCover,
 } from "@/utils/coverArt";
 import { clampProgress, isValidDuration } from "@/utils/duration";
 import { logger } from "@/utils/logger";
 import { manageMediaSession } from "@/utils/setMediaSession";
 
 const NATIVE_REMOTE_COVER_SIZE = "800";
+
+/**
+ * The rate reported while this device waits for audio. As on iOS, the system
+ * keeps the playing state, and with it Pause, but its clock stands still. The
+ * Media Session API refuses a rate of 0, and only a declared "paused" state
+ * stops the clock, so the rate is one the clock cannot show.
+ */
+const WAITING_PLAYBACK_RATE = 1e-6;
 
 export async function syncNativeRemotePlaybackProjection(
   plugin: AonsokuAudioBridge,
@@ -44,6 +54,7 @@ export function MediaSessionObserver() {
   const { t } = useTranslation();
   useBackgroundPlayback();
   const isPlaying = usePlayerIsPlaying();
+  const isBuffering = usePlayerIsBuffering();
   const isTransitioning = usePlayerIsTransitioning();
   const { isRadio, isSong } = usePlayerMediaType();
   const storeCurrentSong = usePlayerCurrentSong();
@@ -59,6 +70,9 @@ export function MediaSessionObserver() {
 
   const song = isRemoteActive ? remoteProjection.song : storeCurrentSong;
   const radio = radioList[currentSongIndex] ?? null;
+  // Part of the metadata identity: toggling the song's cover choice
+  // refreshes the artwork.
+  const songUsesAlbumCover = useSongUsesAlbumCover(song?.albumId);
 
   const hasNothingPlaying = isRemoteActive
     ? !remoteProjection.song?.id
@@ -109,7 +123,7 @@ export function MediaSessionObserver() {
     let metadataKey = "";
 
     if (!isRemoteActive && isRadio && radio) {
-      title = `${radioLabel} - ${radio.name} | ${appName}`;
+      title = `${radioLabel} - ${radio.name} | Aonsoku`;
       metadataKey = `radio:${radio.name}`;
 
       if (lastMetadataRef.current !== metadataKey) {
@@ -124,8 +138,8 @@ export function MediaSessionObserver() {
         );
       }
     } else if ((isSong || isRemoteActive) && song) {
-      title = `${song.title} - ${song.artist} | ${appName}`;
-      metadataKey = `song:${song.id || song.title}`;
+      title = `${song.title} - ${song.artist} | Aonsoku`;
+      metadataKey = `song:${song.id || song.title}:${songUsesAlbumCover}`;
 
       const metadataChanged = lastMetadataRef.current !== metadataKey;
       if (metadataChanged) {
@@ -157,6 +171,7 @@ export function MediaSessionObserver() {
     radioLabel,
     remoteProjection.isPlaying,
     song,
+    songUsesAlbumCover,
     resetAppTitle,
   ]);
 
@@ -164,6 +179,7 @@ export function MediaSessionObserver() {
     progress: -1,
     timestamp: 0,
     isPlaying: false,
+    isWaiting: false,
     songId: "",
   });
 
@@ -171,6 +187,9 @@ export function MediaSessionObserver() {
     const effectiveIsPlaying = isRemoteActive
       ? remoteProjection.isPlaying
       : isPlaying;
+    const isWaiting = isRemoteActive
+      ? remoteProjection.isWaiting
+      : isPlaying && isBuffering;
 
     if (hasNothingPlaying || !song) {
       return;
@@ -197,13 +216,17 @@ export function MediaSessionObserver() {
 
     if (songId !== lastState.songId) {
       shouldUpdate = true;
-    } else if (effectiveIsPlaying !== lastState.isPlaying) {
+    } else if (
+      effectiveIsPlaying !== lastState.isPlaying ||
+      isWaiting !== lastState.isWaiting
+    ) {
       shouldUpdate = true;
     } else {
       const elapsedSeconds = (now - lastState.timestamp) / 1000;
-      const expectedProgress = lastState.isPlaying
-        ? lastState.progress + elapsedSeconds
-        : lastState.progress;
+      const expectedProgress =
+        lastState.isPlaying && !lastState.isWaiting
+          ? lastState.progress + elapsedSeconds
+          : lastState.progress;
 
       if (Math.abs(effectiveProgress - expectedProgress) > 2) {
         shouldUpdate = true;
@@ -213,29 +236,37 @@ export function MediaSessionObserver() {
     if (shouldUpdate) {
       const clampedProgress = clampProgress(effectiveProgress, duration);
       logger.info(
-        `[MediaSessionObserver.positionState] songId=${songId} | duration=${duration} | position=${effectiveProgress} | isPlaying=${effectiveIsPlaying} | updateReason=${songId !== lastState.songId ? "songChanged" : effectiveIsPlaying !== lastState.isPlaying ? "playStateChanged" : "drift>2s"}`,
+        `[MediaSessionObserver.positionState] songId=${songId} | duration=${duration} | position=${effectiveProgress} | isPlaying=${effectiveIsPlaying} | isWaiting=${isWaiting} | updateReason=${songId !== lastState.songId ? "songChanged" : effectiveIsPlaying !== lastState.isPlaying ? "playStateChanged" : isWaiting !== lastState.isWaiting ? "waitingChanged" : "drift>2s"}`,
       );
-      manageMediaSession.setPositionState(duration, clampedProgress);
+      manageMediaSession.setPositionState(
+        duration,
+        clampedProgress,
+        isWaiting ? WAITING_PLAYBACK_RATE : 1,
+      );
 
       lastPositionStateRef.current = {
         progress: effectiveProgress,
         timestamp: now,
         isPlaying: effectiveIsPlaying,
+        isWaiting,
         songId,
       };
     }
   }, [
     progress,
     isPlaying,
+    isBuffering,
     isRemoteActive,
     hasNothingPlaying,
     song,
     currentDuration,
     remoteProjection.duration,
     remoteProjection.isPlaying,
+    remoteProjection.isWaiting,
     remoteProjection.progress,
   ]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: songUsesAlbumCover changes the resolved artwork
   useEffect(() => {
     const availability = getNativeAudioPluginAvailability();
     if (!availability.available) return;
@@ -284,6 +315,7 @@ export function MediaSessionObserver() {
         coverArtId,
       },
       isPlaying: remoteProjection.isPlaying,
+      isWaiting: remoteProjection.isWaiting,
       position,
       duration,
       isShuffleActive: remoteProjection.isShuffleActive,
@@ -302,6 +334,7 @@ export function MediaSessionObserver() {
     isRemoteActive,
     remoteProjection.duration,
     remoteProjection.isPlaying,
+    remoteProjection.isWaiting,
     remoteProjection.isShuffleActive,
     remoteProjection.loopState,
     remoteProjection.progress,
@@ -309,6 +342,7 @@ export function MediaSessionObserver() {
     remoteProjection.expectedGeneration,
     remoteProjection.volume,
     song,
+    songUsesAlbumCover,
   ]);
 
   return null;

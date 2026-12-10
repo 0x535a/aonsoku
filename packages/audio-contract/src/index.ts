@@ -41,6 +41,8 @@ export interface NativeAudioMetadata {
 export interface NativeRemotePlaybackStateOptions {
   metadata: NativeAudioMetadata;
   isPlaying: boolean;
+  /** Meant to play but waiting for audio: its clock stands still. */
+  isWaiting?: boolean;
   position: number;
   duration: number;
   isShuffleActive?: boolean;
@@ -60,6 +62,15 @@ export interface NativeAudioLoadOptions {
 
 export interface NativeAudioSeekOptions {
   position: number;
+}
+
+export interface NativeAudioSkipToPreviousOptions {
+  /**
+   * False goes back to the previous song even when the current one has
+   * played for more than three seconds, instead of restarting it, as the
+   * player bar's track swipe does. Defaults to true.
+   */
+  restart?: boolean;
 }
 
 export interface NativeAudioRepeatModeOptions {
@@ -163,6 +174,7 @@ export interface NativeRemoveFromUserQueueOptions {
 
 export interface NativePlayAtIndexOptions {
   index: number;
+  tier?: "context" | "user";
   startTime?: number;
 }
 
@@ -193,6 +205,8 @@ export interface NativeFullState {
   isShuffleActive: boolean;
   loopState: "off" | "one" | "all";
   isPlaying: boolean;
+  /** Meant to play but waiting for audio. */
+  isWaiting?: boolean;
   currentTime: number;
   duration: number;
   currentSongId: string | null;
@@ -437,7 +451,7 @@ export interface AonsokuAudioApi {
   markAsShuffled(options: NativeMarkAsShuffledOptions): Promise<void>;
   setQueue(options: NativeAudioQueueOptions): Promise<void>;
   skipToNext(): Promise<void>;
-  skipToPrevious(): Promise<void>;
+  skipToPrevious(options?: NativeAudioSkipToPreviousOptions): Promise<void>;
   updateMetadata(metadata: NativeAudioMetadata): Promise<void>;
   updateRemotePlaybackState(
     options: NativeRemotePlaybackStateOptions,

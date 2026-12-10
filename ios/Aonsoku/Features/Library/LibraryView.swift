@@ -7,10 +7,12 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
+    @Environment(FavoritesStore.self) private var favorites
     @Environment(PlaylistsStore.self) private var playlists
     @Environment(SettingsStore.self) private var settings
     @Environment(NetworkMonitor.self) private var network
     @Environment(LibrarySyncStore.self) private var sync
+    @Environment(CompanionStore.self) private var companion
     @Environment(Localizer.self) private var t
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -19,13 +21,15 @@ struct LibraryView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            ScrollView {
+            AppPageScroll {
                 VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                     VStack(spacing: 2) {
                         ForEach(categories) { category in
                             WithPerceptionTracking {
                                 Button {
-                                    router.navigate(to: route(for: category))
+                                    if let route = category.tab.sidebarRoute(preferences: app.services.preferences) {
+                                        router.navigate(to: route, sidebarDestination: category.tab)
+                                    }
                                 } label: {
                                     LibraryRow(title: t(category.titleKey)) {
                                         IconTile(systemImage: category.symbol)
@@ -34,6 +38,18 @@ struct LibraryView: View {
                                 .buttonStyle(RowHighlightStyle())
                             }
                         }
+                        // Discovery has no tab of its own on phones; it joins
+                        // the rows once a Companion Server is set up.
+                        if companion.isConfigured {
+                            Button {
+                                router.navigate(to: .companion)
+                            } label: {
+                                LibraryRow(title: t("companion.title")) {
+                                    IconTile(systemImage: CompanionSymbols.discovery)
+                                }
+                            }
+                            .buttonStyle(RowHighlightStyle())
+                        }
                     }
                     .padding(.horizontal, rowInset)
                     playlistsSection
@@ -41,10 +57,11 @@ struct LibraryView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 24)
             }
+            .padSidebarPageHeading(t("sidebar.library"))
             .offlineBanner()
             .themedBackground()
             .rootPageHeader(t("sidebar.library"))
-            .refreshable {
+            .appRefreshable {
                 await playlists.reload()
                 if network.isOnline, !sync.isSyncing {
                     sync.syncIncremental()
@@ -78,82 +95,66 @@ struct LibraryView: View {
                 .accessibilityLabel(t("options.playlist.create"))
             }
             .pageMargins()
-            if playlists.playlists.isEmpty {
-                if playlists.phase == .loaded {
-                    Text(t("sidebar.emptyPlaylist"))
-                        .font(.subheadline)
-                        .themeForeground(.mutedForeground)
-                        .pageMargins()
-                }
-            } else {
-                VStack(spacing: 2) {
-                    ForEach(playlists.playlists.prefix(Self.playlistLimit)) { playlist in
-                        WithPerceptionTracking {
-                            NavigationLink(value: AppRoute.playlist(id: playlist.id)) {
-                                LibraryRow(
-                                    title: playlist.name,
-                                    subtitle: t("playlist.songCount", count: playlist.songCount)
-                                ) {
-                                    ArtworkImage(
-                                        id: playlist.coverArt,
-                                        size: .small,
-                                        cornerRadius: Layout.rowArtworkRadius,
-                                        placeholder: "music.note.list"
-                                    )
-                                    .frame(width: 44, height: 44)
-                                }
+            let displayedPlaylists = [Playlist.favoritesSummary(favorites: favorites, t: t)]
+                + playlists.playlists.prefix(max(0, Self.playlistLimit - 1))
+            VStack(spacing: 2) {
+                ForEach(displayedPlaylists) { playlist in
+                    WithPerceptionTracking {
+                        AppNavigationLink(route: .playlist(id: playlist.id)) {
+                            LibraryRow(
+                                title: playlist.displayName(t),
+                                subtitle: t("playlist.songCount", count: playlist.songCount)
+                            ) {
+                                PlaylistArtwork(
+                                    playlistId: playlist.id,
+                                    coverArt: playlist.coverArt,
+                                    size: .small
+                                )
+                                .detailZoomSource(.playlist(playlist.id))
+                                .frame(width: 44, height: 44)
                             }
-                            .buttonStyle(RowHighlightStyle())
-                            .contextMenu {
-                                PlaylistMenuItems(playlist: playlist)
-                            }
+                        }
+                        .buttonStyle(RowHighlightStyle())
+                        .contextMenu {
+                            PlaylistMenuItems(playlist: playlist)
                         }
                     }
                 }
-                .padding(.horizontal, rowInset)
             }
+            .padding(.horizontal, rowInset)
         }
     }
 
+    /// The categories the user keeps, in their order. They arrange them in
+    /// the iPad sidebar.
     private var categories: [LibraryCategory] {
-        LibraryCategory.allCases.filter { category in
-            category != .radios || !settings.settings.content.hideRadiosSection
-        }
+        settings.settings.content.visibleLibraryCategories
+    }
+}
+
+extension LibraryCategory {
+    /// The category whose sidebar tab `tab` is.
+    init?(_ tab: AppTab) {
+        guard let category = Self.allCases.first(where: { $0.tab == tab }) else { return nil }
+        self = category
     }
 
-    /// Albums open with the order the user picked last time, read when the
-    /// row is tapped so a change made in the list is never stale.
-    private func route(for category: LibraryCategory) -> AppRoute {
-        switch category {
+    var tab: AppTab {
+        switch self {
         case .artists: .artists
-        case .albums: .albums(AlbumListPreference.load(app.services.preferences))
-        case .songs: .songs(SongListQuery())
+        case .songs: .songs
+        case .albums: .albums
         case .genres: .genres
-        case .favorites: .favorites
         case .radios: .radios
         case .downloads: .downloads
         }
     }
-}
-
-/// The web's mobile library order, with Genres and Downloaded added.
-private enum LibraryCategory: String, CaseIterable, Identifiable {
-    case artists
-    case songs
-    case albums
-    case favorites
-    case genres
-    case radios
-    case downloads
-
-    var id: String { rawValue }
 
     var titleKey: String {
         switch self {
         case .artists: "sidebar.artists"
         case .songs: "sidebar.songs"
         case .albums: "sidebar.albums"
-        case .favorites: "sidebar.favorites"
         case .genres: "table.columns.genres"
         case .radios: "sidebar.radios"
         case .downloads: "offline.badge.downloaded"
@@ -165,11 +166,20 @@ private enum LibraryCategory: String, CaseIterable, Identifiable {
         case .artists: "music.mic"
         case .songs: "music.note"
         case .albums: "square.stack"
-        case .favorites: "heart"
         case .genres: "guitars"
         case .radios: "dot.radiowaves.left.and.right"
         case .downloads: "arrow.down.circle"
         }
+    }
+}
+
+extension ContentSettings {
+    /// The category the iPad sidebar opens for Library: `last` while the
+    /// user keeps it, otherwise the first one they keep.
+    func sidebarTab(preferring last: AppTab) -> AppTab? {
+        let visible = visibleLibraryCategories
+        if let category = LibraryCategory(last), visible.contains(category) { return last }
+        return visible.first?.tab
     }
 }
 

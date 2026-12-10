@@ -3,7 +3,7 @@ import Perception
 import SwiftUI
 
 /// Internet radio stations saved on the server. A tap tunes in, or pauses
-/// the station already playing; swipe to edit or delete.
+/// the station already playing. The context menu offers edit and delete.
 struct RadiosView: View {
     @State private var pendingDeletion: RadioStation?
 
@@ -15,13 +15,13 @@ struct RadiosView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            List {
+            AppList {
                 ForEach(Array(radios.stations.enumerated()), id: \.element.id) { index, station in
                     WithPerceptionTracking {
                         RadioRow(station: station, isCurrent: isCurrent(station), isPlaying: player.isPlaying) {
                             tune(index)
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        .appSwipeActions(edge: .trailing, allowsFullSwipe: false) {
                             // Not a destructive role: the row stays until the
                             // deletion is confirmed.
                             Button {
@@ -54,6 +54,7 @@ struct RadiosView: View {
                     }
                 }
             }
+            .padSidebarPageHeading(t("sidebar.radios"), keepsTitle: true)
             .listStyle(.plain)
             .loadStates(radios.phase, isEmpty: radios.stations.isEmpty) {
                 Task { await radios.load() }
@@ -67,18 +68,15 @@ struct RadiosView: View {
             }
             .offlineBanner()
             .themedBackground()
-            .navigationTitle(t("sidebar.radios"))
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    WithPerceptionTracking {
-                        Button(t("radios.addRadio"), systemImage: "plus") {
-                            router.present(.radioEditor(nil))
-                        }
+            .padListNavigationChrome(t("sidebar.radios"))
+            .appPageAction {
+                WithPerceptionTracking {
+                    Button(t("radios.addRadio"), systemImage: "plus") {
+                        router.present(.radioEditor(nil))
                     }
                 }
             }
-            .refreshable { await radios.load() }
+            .appRefreshable { await radios.load() }
             .task {
                 guard radios.phase == .idle else { return }
                 await radios.load()
@@ -143,11 +141,12 @@ private struct RadioRow: View {
 
     var body: some View {
         WithPerceptionTracking {
+            let artworkSize = AppMetrics.rowArtwork(mobileSize: 48)
             Button(action: action) {
                 HStack(spacing: 12) {
                     RadioBadge(name: station.name)
-                        .clipShape(.rect(cornerRadius: Layout.rowArtworkRadius, style: .continuous))
-                        .frame(width: 48, height: 48)
+                        .clipShape(ArtworkShape())
+                        .frame(width: artworkSize, height: artworkSize)
                         .overlay {
                             WithPerceptionTracking {
                                 if isCurrent {
@@ -194,7 +193,7 @@ struct RadioBadge: View {
     var body: some View {
         WithPerceptionTracking {
             let hue = GenreTile.hue(for: name)
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            ArtworkShape()
                 .fill(
                     LinearGradient(
                         colors: [

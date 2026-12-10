@@ -1,17 +1,22 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  shelfScrollerClassName,
+  shelfTileClassName,
+} from "@/app/components/home/shelf";
 import { PreviewCard } from "@/app/components/preview-card/card";
 import { CarouselButton } from "@/app/components/ui/carousel-button";
-import { useHasHover } from "@/app/hooks/use-input-mode";
-import { useScrollCarousel } from "@/app/hooks/use-scroll-carousel";
 import {
   type HomePinnedAlbumItem,
   type HomePinnedItemData,
   type HomePinnedPlaylistItem,
 } from "@/app/hooks/use-home";
+import { useHasHover } from "@/app/hooks/use-input-mode";
+import { useScrollCarousel } from "@/app/hooks/use-scroll-carousel";
 import { ROUTES } from "@/routes/routesList";
 import { subsonic } from "@/service/subsonic";
 import { usePlayerActions } from "@/store/player.store";
+import { FAVORITES_PLAYLIST_ID } from "@/types/responses/playlist";
 import { convertSecondsToHumanRead } from "@/utils/convertSecondsToTime";
 
 interface PinnedListProps {
@@ -106,7 +111,9 @@ export default function PinnedList({ list, title }: PinnedListProps) {
         playlist.entry,
         0,
         false,
-        { playlistId: item.playlist.id },
+        item.playlist.id === FAVORITES_PLAYLIST_ID
+          ? undefined
+          : { playlistId: item.playlist.id },
         item.playlist.name,
       );
     }
@@ -141,10 +148,7 @@ export default function PinnedList({ list, title }: PinnedListProps) {
         </div>
       </div>
 
-      <div
-        {...scrollCarouselProps}
-        className="flex gap-4 overflow-x-auto scroll-smooth snap-x snap-mandatory scroll-pl-0 scroll-pr-0 no-scrollbar sm:pl-4 sm:pr-4 sm:scroll-pl-4 sm:scroll-pr-4"
-      >
+      <div {...scrollCarouselProps} className={shelfScrollerClassName}>
         {displayList.map((item, index) => {
           const link = getItemLink(item);
           const titleText =
@@ -161,7 +165,7 @@ export default function PinnedList({ list, title }: PinnedListProps) {
               role="group"
               aria-roledescription="slide"
               aria-label={`${index + 1} of ${displayList.length}`}
-              className="shrink-0 snap-start w-1/3 sm:w-1/6 2xl:w-1/8"
+              className={shelfTileClassName}
             >
               <PreviewCard.Root>
                 <PreviewCard.ImageWrapper link={link}>

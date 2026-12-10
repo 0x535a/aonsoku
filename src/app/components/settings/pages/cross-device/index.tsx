@@ -26,7 +26,7 @@ import { useAppData } from "@/store/app.store";
 import { usePlayerStore } from "@/store/player.store";
 import { detectRuntime } from "@/utils/capabilities";
 import dateTime from "@/utils/dateTime";
-import { isLinux, isMacOS, isWindows } from "@/utils/desktop";
+
 import {
   Content,
   ContentItem,
@@ -47,8 +47,6 @@ function getPlatformLabel(runtime: Runtime) {
   switch (runtime) {
     case "electron":
       return "Desktop";
-    case "tauri":
-      return "Tauri";
     case "capacitor-ios":
       return "iOS";
     case "capacitor-android":
@@ -62,11 +60,6 @@ function getPlatformId(runtime: Runtime) {
   switch (runtime) {
     case "electron":
       return "electron";
-    case "tauri":
-      if (isMacOS) return "tauri-macos";
-      if (isWindows) return "tauri-windows";
-      if (isLinux) return "tauri-linux";
-      return "tauri";
     case "capacitor-ios":
       return "capacitor-ios";
     case "capacitor-android":

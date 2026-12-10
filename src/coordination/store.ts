@@ -55,6 +55,8 @@ interface CoordinationState {
     generation: number,
     snapshotRevision: number,
   ) => void;
+  /** Forgets this device's own snapshot after it withdrew it. */
+  clearLocalDeviceSnapshot: () => void;
 }
 
 const callbacks = {
@@ -93,12 +95,18 @@ export const useCoordinationStore = create<CoordinationState>()(
           set((s) => {
             s.connectionState = state;
             s.isConnected = state === "connected";
+            if (state !== "connected") s.deviceSnapshots = {};
           });
         },
         onDevicesChanged: (devices) => {
           set((s) => {
             s.devices = devices;
             s.lastSyncAt = Date.now();
+          });
+        },
+        onSnapshotWithdrawn: (deviceId) => {
+          set((s) => {
+            delete s.deviceSnapshots[deviceId];
           });
         },
         onDeviceSnapshot: (
@@ -210,7 +218,6 @@ export const useCoordinationStore = create<CoordinationState>()(
       endSession: async () => {
         // Local sign-out must work offline and never revoke another device.
         await loadStatePromise?.catch(() => {});
-        await manager.loadState();
         await manager.forgetCurrentDevice();
         set((s) => {
           s.isConnected = false;
@@ -268,6 +275,14 @@ export const useCoordinationStore = create<CoordinationState>()(
             lastConfirmedAt: nowSeconds,
             receivedAtPerformance: performance.now(),
           };
+        });
+      },
+
+      clearLocalDeviceSnapshot: () => {
+        const deviceId = manager.getDeviceId();
+        if (!deviceId) return;
+        set((s) => {
+          if (deviceId in s.deviceSnapshots) delete s.deviceSnapshots[deviceId];
         });
       },
     };

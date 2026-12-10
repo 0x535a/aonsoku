@@ -44,6 +44,14 @@ export type QueueControllerListener<T extends QueueControllerEvent> = (
   event: QueueControllerEventMap[T],
 ) => void;
 
+export interface PlayPrevOptions {
+  /**
+   * False goes back to the previous song even when the current one has
+   * played for more than three seconds, instead of restarting it.
+   */
+  restart?: boolean;
+}
+
 export interface QueueController {
   setSongList(
     songs: ISong[],
@@ -61,7 +69,7 @@ export interface QueueController {
 
   playNext(): void;
 
-  playPrev(): void;
+  playPrev(options?: PlayPrevOptions): void;
 
   toggleShuffle(): void;
 
@@ -94,6 +102,9 @@ export interface QueueController {
     sourceId?: QueueSourceId | { albumId: string } | { playlistId: string },
     sourceName?: string,
   ): void;
+
+  /** Adds songs to the end of the playing list (a station refilling). */
+  appendToContext(songs: ISong[]): void;
 
   removeFromQueue(
     id: string,

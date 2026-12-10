@@ -1,7 +1,6 @@
 import { clsx } from "clsx";
 import {
   Heart,
-  Loader2,
   Pause,
   Play,
   Repeat,
@@ -11,6 +10,7 @@ import {
 } from "lucide-react";
 import RepeatOne from "@/app/components/icons/repeat-one";
 import { Button } from "@/app/components/ui/button";
+import { isCompanionPreviewId } from "@/companion/preview-song";
 import { cn } from "@/lib/utils";
 import { LoopState } from "@/types/playerContext";
 import { useMiniPlayerContext } from "./context";
@@ -23,8 +23,6 @@ export function MiniPlayerControls() {
   const isLoopOff = state.loopState === LoopState.Off;
   const isLoopAll = state.loopState === LoopState.All;
   const isLoopOne = state.loopState === LoopState.One;
-
-  const isLoading = state.isBuffering || state.isTransitioning;
 
   return (
     <div className="flex items-center">
@@ -71,12 +69,7 @@ export function MiniPlayerControls() {
         style={{ ...buttonsStyle.style }}
         onClick={() => actions.togglePlayPause()}
       >
-        {isLoading ? (
-          <Loader2
-            className={cn("animate-spin", buttonsStyle.mainIcon)}
-            size={18}
-          />
-        ) : state.isPlaying ? (
+        {state.isPlaying ? (
           <Pause
             className={buttonsStyle.mainIcon}
             size={20}
@@ -139,6 +132,8 @@ export function MiniPlayerLikeButton() {
         "mini-player:hidden",
       )}
       onClick={() => actions.starCurrentSong()}
+      // A Companion preview is not in the library.
+      disabled={isCompanionPreviewId(state.currentSong?.id)}
       style={{ ...buttonsStyle.style }}
       unfocusable
     >

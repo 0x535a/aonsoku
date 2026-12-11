@@ -16,7 +16,7 @@
                   <BuildableReference
                      BuildableIdentifier = "primary"
                      BlueprintIdentifier = "4E5A00000000000000001501"
-                     BuildableName = "Aonsoku.app"
+                     BuildableName = "SZ Music.app"
                      BlueprintName = "AonsokuMac"
                      ReferencedContainer = "container:Aonsoku.xcodeproj">
                   </BuildableReference>
@@ -32,7 +32,7 @@
                   <BuildableReference
                      BuildableIdentifier = "primary"
                      BlueprintIdentifier = "4E5A00000000000000001501"
-                     BuildableName = "Aonsoku.app"
+                     BuildableName = "SZ Music.app"
                      BlueprintName = "AonsokuMac"
                      ReferencedContainer = "container:Aonsoku.xcodeproj">
                   </BuildableReference>
@@ -50,7 +50,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4E5A00000000000000001501"
-               BuildableName = "Aonsoku.app"
+               BuildableName = "SZ Music.app"
                BlueprintName = "AonsokuMac"
                ReferencedContainer = "container:Aonsoku.xcodeproj">
             </BuildableReference>
@@ -79,7 +79,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4E5A00000000000000001501"
-            BuildableName = "Aonsoku.app"
+            BuildableName = "SZ Music.app"
             BlueprintName = "AonsokuMac"
             ReferencedContainer = "container:Aonsoku.xcodeproj">
          </BuildableReference>
@@ -96,7 +96,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4E5A00000000000000001501"
-            BuildableName = "Aonsoku.app"
+            BuildableName = "SZ Music.app"
             BlueprintName = "AonsokuMac"
             ReferencedContainer = "container:Aonsoku.xcodeproj">
          </BuildableReference>

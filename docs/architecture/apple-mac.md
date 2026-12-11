@@ -12,7 +12,8 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   use `.github/workflows/build-macos.yml` to package an arm64 and x86_64
   universal DMG. The local `scripts/build-macos-dmg.sh` command keeps that
   universal output by default and accepts `--arm64` for an Apple Silicon-only
-  DMG. Push and PR builds sign ad hoc. Manual builds can enable
+  DMG. The volume and the app bundle use the SZ Music product name. Push and
+  PR builds sign ad hoc. Manual builds can enable
   Developer ID signing, and the main branch's Nightly and tag releases require
   it. The workflow reuses the iOS `ASC_KEY_ID`, `ASC_ISSUER_ID`, and
   `ASC_KEY_P8_B64` secrets for Xcode cloud signing and Apple notarization.
@@ -391,7 +392,7 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   `Router.openSettings` maps requested pages to tabs (and opens the Cache
   Manager sheet for `.cacheManager`), or calls `aboutWindowOpener` for
   `.about`, which opens the About window (`MacAboutWindowController`, window
-  `MacWindowID.about`, showing `MacAboutView`) as Aonsoku ▸ About Aonsoku does.
+  `MacWindowID.about`, showing `MacAboutView`) as SZ Music ▸ About SZ Music does.
   Help ▸ Native Player Debug… opens `Mac/Debug/MacDebugView` (window
   `MacWindowID.debug`, `MacDebugWindowController`), which
   replaces iOS's shake gesture: Playback (what plays, transport, the queues),
@@ -400,7 +401,7 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   and `NativeLogger`. `MacAppDelegate` keeps the app and playback running when
   the main window closes (`applicationShouldTerminateAfterLastWindowClosed` is
   false), brings the same main window back from the Dock
-  (`applicationShouldHandleReopen`) and Window ▸ Aonsoku
+  (`applicationShouldHandleReopen`) and Window ▸ SZ Music
   (`showMainWindow`), gives the Dock menu what plays with Play/Pause, Next,
   Previous and Like, and forwards activation to
   `AppLifecycleService.didBecomeActive` and `AppModel.didBecomeActive`.
@@ -422,7 +423,7 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   No real sleep/wake, headphone unplugging, media key or Control Center session
   has been observed on a Mac either.
   DEBUG builds have a snapshot mode for looking at the app without a screen:
-  `Aonsoku --snapshot-dir <dir> --snapshot-server <url>` (user/password `qa`
+  `"SZ Music" --snapshot-dir <dir> --snapshot-server <url>` (user/password `qa`
   unless `--snapshot-user`/`--snapshot-password`, `--snapshot-scenes a,b` to
   pick scenes, `--snapshot-activate` to draw windows as key,
   `--snapshot-appearance dark` or `light` to draw them so) signs in, walks

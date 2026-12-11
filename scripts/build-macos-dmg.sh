@@ -78,7 +78,8 @@ xcodebuild -project ios/Aonsoku.xcodeproj -scheme AonsokuMac \
   ARCHS="$architectures" ONLY_ACTIVE_ARCH=NO \
   AONSOKU_BUILD_HASH="$(git rev-parse --short HEAD)" "${signing_settings[@]}" archive
 
-app="$archive/Products/Applications/Aonsoku.app"
+app_name="SZ Music"
+app="$archive/Products/Applications/$app_name.app"
 if [[ "$developer_id" == true ]]; then
   cat > "$work/ExportOptions.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,16 +103,16 @@ PLIST
     -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
     -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-  app="$work/export/Aonsoku.app"
+  app="$work/export/$app_name.app"
   if ! codesign -dvv "$app" 2>&1 | awk '/^Authority=Developer ID Application:/ { found=1 } END { exit !found }'; then
-    echo "Xcode did not export Aonsoku with a Developer ID Application signature." >&2
+    echo "Xcode did not export $app_name with a Developer ID Application signature." >&2
     exit 1
   fi
 fi
 
-xcrun lipo "$app/Contents/MacOS/Aonsoku" -verify_arch arm64
+xcrun lipo "$app/Contents/MacOS/$app_name" -verify_arch arm64
 if [[ "$arm64_only" != true ]]; then
-  xcrun lipo "$app/Contents/MacOS/Aonsoku" -verify_arch x86_64
+  xcrun lipo "$app/Contents/MacOS/$app_name" -verify_arch x86_64
 fi
 codesign --verify --deep --strict --all-architectures "$app"
 codesign -d --entitlements - --xml "$app" > "$work/entitlements.plist"
@@ -134,9 +135,9 @@ if [[ "$developer_id" == true ]]; then
 fi
 
 mkdir "$work/image"
-ditto "$app" "$work/image/Aonsoku.app"
+ditto "$app" "$work/image/$app_name.app"
 ln -s /Applications "$work/image/Applications"
 mkdir -p "$(dirname "$output")"
-hdiutil create -volname Aonsoku -srcfolder "$work/image" -format UDZO -ov "$work/Aonsoku.dmg"
+hdiutil create -volname "$app_name" -srcfolder "$work/image" -format UDZO -ov "$work/Aonsoku.dmg"
 hdiutil verify "$work/Aonsoku.dmg"
 mv "$work/Aonsoku.dmg" "$output"

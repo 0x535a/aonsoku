@@ -13,7 +13,7 @@ import SwiftUI
 /// `<dir>` is resolved against the container's temporary directory, and the
 /// path used is printed on standard output.
 ///
-///     Aonsoku.app/Contents/MacOS/Aonsoku --snapshot-dir shots \
+///     "SZ Music.app/Contents/MacOS/SZ Music" --snapshot-dir shots \
 ///       --snapshot-server http://127.0.0.1:47533 --snapshot-user qa \
 ///       --snapshot-password qa [--snapshot-scenes home,album] [--snapshot-keep-session] \
 ///       [--snapshot-appearance dark]

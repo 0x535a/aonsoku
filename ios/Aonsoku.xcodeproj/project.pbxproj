@@ -84,6 +84,13 @@
 			);
 			target = 4E5A00000000000000001501 /* AonsokuMac */;
 		};
+		4E5A00000000000000001316 /* Exceptions for "Features" folder in "AonsokuMac" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Player/DynamicPlayerArtwork.swift,
+			);
+			target = 4E5A00000000000000001501 /* AonsokuMac */;
+		};
 		4E5A00000000000000002311 /* Exceptions for "AonsokuWidget" folder in "AonsokuWidget" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -110,6 +117,9 @@
 		};
 		4E5A00000000000000001304 /* Features */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4E5A00000000000000001316 /* Exceptions for "Features" folder in "AonsokuMac" target */,
+			);
 			path = Features;
 			sourceTree = "<group>";
 		};

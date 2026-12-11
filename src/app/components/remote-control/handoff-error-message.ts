@@ -38,7 +38,7 @@ export function getHandoffErrorMessage(
     case "protocol_incompatible":
     case "capability_disabled":
       return t("settings.crossDevice.handoffError.protocolIncompatible", {
-        defaultValue: "Update Aonsoku on one or more devices.",
+        defaultValue: "Update SZ Music on one or more devices.",
       });
     case "forbidden":
       return t("settings.crossDevice.handoffError.forbidden", {

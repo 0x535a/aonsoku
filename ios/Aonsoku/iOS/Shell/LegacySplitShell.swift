@@ -190,7 +190,7 @@ private final class LegacySidebarController: UIViewController, UICollectionViewD
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.title = "Aonsoku"
+        navigationItem.title = "SZ Music"
         navigationItem.rightBarButtonItem = editButtonItem
         view.backgroundColor = .theme(.page)
 

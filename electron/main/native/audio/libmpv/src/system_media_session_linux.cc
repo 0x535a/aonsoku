@@ -649,7 +649,7 @@ DBusHandlerResult HandlePropertySet(DBusConnection* connection,
     dbus_message_iter_get_basic(&value, &rate);
     if (std::abs(rate - 1.0) > 0.000001) {
       SendError(connection, message, kErrorInvalidArgs,
-                "Aonsoku supports only rate 1.0.");
+                "SZ Music supports only rate 1.0.");
       return DBUS_HANDLER_RESULT_HANDLED;
     }
     SendEmptyReply(connection, message);

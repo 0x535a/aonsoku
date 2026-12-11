@@ -51,11 +51,11 @@
 
 ## Features
 
-- **Subsonic Integration:** Aonsoku integrates with your Navidrome or Subsonic server, providing you with easy access to your music collection.
+- **Subsonic Integration:** SZ Music integrates with your Navidrome or Subsonic server, providing you with easy access to your music collection.
 - **Intuitive UI:** Modern, clean and user-friendly interface designed to enhance your music listening experience.
-- **Synchronized lyrics**: Aonsoku will automatically find a synced lyric from [LRCLIB](https://lrclib.net/) if none is provided by the server.
-- **Unsynchronized lyrics**: If your songs have embedded unsynchronized lyrics, Aonsoku is able to show them.
-- **Radio:** If your server supports it, listen to radio shows directly within Aonsoku.
+- **Synchronized lyrics**: SZ Music will automatically find a synced lyric from [LRCLIB](https://lrclib.net/) if none is provided by the server.
+- **Unsynchronized lyrics**: If your songs have embedded unsynchronized lyrics, SZ Music is able to show them.
+- **Radio:** If your server supports it, listen to radio shows directly within SZ Music.
 - **Scrobble:** Sync played songs with your server.
 - **Remote Control:** Control playback on desktop app from web.
 
@@ -135,7 +135,7 @@ services:
 
 ```ini
 [Unit]
-Description=Aonsoku Container
+Description=SZ Music Container
 
 [Container]
 ContainerName=aonsoku

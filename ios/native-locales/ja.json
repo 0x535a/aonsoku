@@ -114,7 +114,7 @@
         "removeFromHistory": "Remove from History"
       },
       "menu": {
-        "about": "Aonsokuについて",
+        "about": "SZ Musicについて",
         "newPlaylist": "新規プレイリスト",
         "seekForward": "10秒進む",
         "seekBackward": "10秒戻る",
@@ -129,7 +129,7 @@
         "sleepTimerEndOfSong": "現在の曲の終了時",
         "sleepTimerCancel": "タイマーをキャンセル",
         "settings": "設定…",
-        "website": "GitHubのAonsoku",
+        "website": "GitHubのSZ Music",
         "debug": "Native Player Debug…"
       },
       "debug": {
@@ -163,8 +163,8 @@
         "message": "Message"
       },
       "desktopImport": {
-        "title": "Import downloads from Aonsoku Desktop…",
-        "footer": "Copies the songs you downloaded in Aonsoku Desktop so they also play offline here. Aonsoku Desktop's own files are only read and are never changed or removed.",
+        "title": "Import downloads from SZ Music Desktop…",
+        "footer": "Copies the songs you downloaded in SZ Music Desktop so they also play offline here. SZ Music Desktop's own files are only read and are never changed or removed.",
         "scanning": "Looking for downloads…",
         "preparing": "Preparing…",
         "found_one": "{{count}} downloaded song · {{size}}",
@@ -178,9 +178,9 @@
         "checkAgain": "Check Again",
         "tryAgain": "Try Again",
         "choose": "Choose Folder…",
-        "chooseMessage": "Choose Aonsoku Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
+        "chooseMessage": "Choose SZ Music Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
         "choosePrompt": "Choose",
-        "unreadable": "Aonsoku can't open Aonsoku Desktop's folder. Choose it to import its downloads.",
+        "unreadable": "SZ Music can't open SZ Music Desktop's folder. Choose it to import its downloads.",
         "empty": "No downloaded songs were found in this folder.",
         "progress": "{{completed}} of {{total}} songs · {{size}}",
         "result": {
@@ -196,14 +196,14 @@
         },
         "error": {
           "unavailable": "Importing downloads isn't available on this device.",
-          "sameFolder": "That folder holds this app's own downloads. Choose Aonsoku Desktop's folder instead.",
+          "sameFolder": "That folder holds this app's own downloads. Choose SZ Music Desktop's folder instead.",
           "space": "Not enough free space: {{needed}} needed, {{available}} available.",
-          "storage": "Aonsoku can't use its own storage right now."
+          "storage": "SZ Music can't use its own storage right now."
         }
       },
       "desktopMigration": {
-        "title": "Aonsoku Desktopから移行しますか？",
-        "message": "このMacにAonsoku Desktopのデータがあります。コピーすると、再ログインせずに続きから使えます。Aonsoku Desktopの元のデータは変更されません。",
+        "title": "SZ Music Desktopから移行しますか？",
+        "message": "このMacにSZ Music Desktopのデータがあります。コピーすると、再ログインせずに続きから使えます。SZ Music Desktopの元のデータは変更されません。",
         "account": "アカウントとサーバー",
         "settings": "設定、ピン留めした項目、歌詞の選択",
         "playback": "再生キュー、再生位置、再生履歴",
@@ -211,7 +211,7 @@
         "keychain": "このデータはキーチェーン内の「Aonsoku Safe Storage」で保護されています。macOSからこのMacのログインパスワードを求められたら、入力して「許可」を選択してください。",
         "notNow": "今はしない",
         "migrate": "移行",
-        "entry": "Aonsoku Desktopから移行…",
+        "entry": "SZ Music Desktopから移行…",
         "copying": "データをコピー中…",
         "copyingDownloads": "ダウンロード済みの曲をコピー中…",
         "copyingDownloadsMessage": "ほかのデータはすでにコピーされています。曲を聴きながら、ダウンロード済みの曲のコピーを続けられます。",
@@ -228,9 +228,9 @@
           "downloadsLater": "ダウンロード済みの曲は、あとで「設定 ▸ {{page}}」から読み込めます。"
         },
         "error": {
-          "keychain": "macOSがAonsokuによるキーチェーン内の「Aonsoku Safe Storage」の読み取りを許可しませんでした。もう一度試して「許可」を選択するか、手動でログインしてください。",
-          "unreadable": "AonsokuはAonsoku Desktopのデータを読み取れませんでした。手動でログインできます。",
-          "storage": "Aonsokuはデータを保存できませんでした。もう一度試すか、手動でログインしてください。"
+          "keychain": "macOSがSZ Musicによるキーチェーン内の「Aonsoku Safe Storage」の読み取りを許可しませんでした。もう一度試して「許可」を選択するか、手動でログインしてください。",
+          "unreadable": "SZ MusicはSZ Music Desktopのデータを読み取れませんでした。手動でログインできます。",
+          "storage": "SZ Musicはデータを保存できませんでした。もう一度試すか、手動でログインしてください。"
         }
       }
     },
@@ -239,7 +239,7 @@
       "recentlyPlayed": "最近再生した項目",
       "play": "再生",
       "pause": "一時停止",
-      "emptyMessage": "Aonsoku を開いて再生を始めましょう",
+      "emptyMessage": "SZ Music を開いて再生を始めましょう",
       "name": "再生中",
       "description": "最後に再生した曲を表示し、再生や一時停止ができます。"
     },

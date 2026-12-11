@@ -114,7 +114,7 @@
         "removeFromHistory": "Remove from History"
       },
       "menu": {
-        "about": "O aplikaci Aonsoku",
+        "about": "O aplikaci SZ Music",
         "newPlaylist": "Nový playlist",
         "seekForward": "Vpřed o 10 sekund",
         "seekBackward": "Zpět o 10 sekund",
@@ -129,7 +129,7 @@
         "sleepTimerEndOfSong": "Po aktuální skladbě",
         "sleepTimerCancel": "Zrušit časovač",
         "settings": "Nastavení…",
-        "website": "Aonsoku na GitHubu",
+        "website": "SZ Music na GitHubu",
         "debug": "Native Player Debug…"
       },
       "debug": {
@@ -163,8 +163,8 @@
         "message": "Message"
       },
       "desktopImport": {
-        "title": "Import downloads from Aonsoku Desktop…",
-        "footer": "Copies the songs you downloaded in Aonsoku Desktop so they also play offline here. Aonsoku Desktop's own files are only read and are never changed or removed.",
+        "title": "Import downloads from SZ Music Desktop…",
+        "footer": "Copies the songs you downloaded in SZ Music Desktop so they also play offline here. SZ Music Desktop's own files are only read and are never changed or removed.",
         "scanning": "Looking for downloads…",
         "preparing": "Preparing…",
         "found_one": "{{count}} downloaded song · {{size}}",
@@ -178,9 +178,9 @@
         "checkAgain": "Check Again",
         "tryAgain": "Try Again",
         "choose": "Choose Folder…",
-        "chooseMessage": "Choose Aonsoku Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
+        "chooseMessage": "Choose SZ Music Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
         "choosePrompt": "Choose",
-        "unreadable": "Aonsoku can't open Aonsoku Desktop's folder. Choose it to import its downloads.",
+        "unreadable": "SZ Music can't open SZ Music Desktop's folder. Choose it to import its downloads.",
         "empty": "No downloaded songs were found in this folder.",
         "progress": "{{completed}} of {{total}} songs · {{size}}",
         "result": {
@@ -196,14 +196,14 @@
         },
         "error": {
           "unavailable": "Importing downloads isn't available on this device.",
-          "sameFolder": "That folder holds this app's own downloads. Choose Aonsoku Desktop's folder instead.",
+          "sameFolder": "That folder holds this app's own downloads. Choose SZ Music Desktop's folder instead.",
           "space": "Not enough free space: {{needed}} needed, {{available}} available.",
-          "storage": "Aonsoku can't use its own storage right now."
+          "storage": "SZ Music can't use its own storage right now."
         }
       },
       "desktopMigration": {
-        "title": "Přenést data z Aonsoku Desktop?",
-        "message": "Na tomto Macu jsou data aplikace Aonsoku Desktop. Zkopíruj je a navážeš tam, kde přehrávání skončilo, bez opětovného přihlášení. Původní data aplikace Aonsoku Desktop se nezmění.",
+        "title": "Přenést data z SZ Music Desktop?",
+        "message": "Na tomto Macu jsou data aplikace SZ Music Desktop. Zkopíruj je a navážeš tam, kde přehrávání skončilo, bez opětovného přihlášení. Původní data aplikace SZ Music Desktop se nezmění.",
         "account": "Účet a server",
         "settings": "Nastavení, připnuté položky a výběr textů písní",
         "playback": "Fronta, pozice a historie přehrávání",
@@ -211,7 +211,7 @@
         "keychain": "Data chrání položka „Aonsoku Safe Storage“ ve svazku klíčů. macOS tě požádá o přihlašovací heslo k tomuto Macu. Vyber „Povolit“.",
         "notNow": "Teď ne",
         "migrate": "Přenést",
-        "entry": "Přenést data z Aonsoku Desktop…",
+        "entry": "Přenést data z SZ Music Desktop…",
         "copying": "Kopírují se tvoje data…",
         "copyingDownloads": "Kopírují se stažené skladby…",
         "copyingDownloadsMessage": "Ostatní data už jsou tady. Stažené skladby se můžou kopírovat, zatímco posloucháš.",
@@ -234,9 +234,9 @@
           "downloadsLater": "Stažené skladby můžeš importovat později v nabídce Nastavení ▸ {{page}}."
         },
         "error": {
-          "keychain": "macOS nedovolil aplikaci Aonsoku přečíst položku „Aonsoku Safe Storage“ ze svazku klíčů. Zkus to znovu a vyber „Povolit“, nebo se přihlas ručně.",
-          "unreadable": "Aonsoku nedokázal přečíst data aplikace Aonsoku Desktop. Můžeš se přihlásit ručně.",
-          "storage": "Aonsoku nedokázal uložit data. Zkus to znovu nebo se přihlas ručně."
+          "keychain": "macOS nedovolil aplikaci SZ Music přečíst položku „Aonsoku Safe Storage“ ze svazku klíčů. Zkus to znovu a vyber „Povolit“, nebo se přihlas ručně.",
+          "unreadable": "SZ Music nedokázal přečíst data aplikace SZ Music Desktop. Můžeš se přihlásit ručně.",
+          "storage": "SZ Music nedokázal uložit data. Zkus to znovu nebo se přihlas ručně."
         }
       }
     },
@@ -245,7 +245,7 @@
       "recentlyPlayed": "Nedávno přehrávané",
       "play": "Přehrát",
       "pause": "Pozastavit",
-      "emptyMessage": "Otevřete Aonsoku a začněte poslouchat",
+      "emptyMessage": "Otevřete SZ Music a začněte poslouchat",
       "name": "Právě hraje",
       "description": "Zobrazuje naposledy přehrávanou skladbu a umožňuje ji přehrát nebo pozastavit."
     },

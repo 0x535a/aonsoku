@@ -64,7 +64,7 @@ final class SiriMediaIntentHandler: NSObject,
             // Generic "Play music on Aonsoku" -> resume the queue or fall back.
             let resumeItem = INMediaItem(
                 identifier: "resume",
-                title: "Aonsoku",
+                title: "SZ Music",
                 type: .music,
                 artwork: nil
             )

@@ -205,7 +205,7 @@ final class NowPlayingWidgetPublisher {
             recentlyPlayed: localizer.t("native.widget.recentlyPlayed"),
             play: localizer.t("native.widget.play"),
             pause: localizer.t("native.widget.pause"),
-            emptyTitle: "Aonsoku",
+            emptyTitle: "SZ Music",
             emptyMessage: localizer.t("native.widget.emptyMessage"),
             widgetName: localizer.t("native.widget.name"),
             widgetDescription: localizer.t("native.widget.description")

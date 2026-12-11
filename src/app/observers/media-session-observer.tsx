@@ -123,7 +123,7 @@ export function MediaSessionObserver() {
     let metadataKey = "";
 
     if (!isRemoteActive && isRadio && radio) {
-      title = `${radioLabel} - ${radio.name} | Aonsoku`;
+      title = `${radioLabel} - ${radio.name} | SZ Music`;
       metadataKey = `radio:${radio.name}`;
 
       if (lastMetadataRef.current !== metadataKey) {
@@ -138,7 +138,7 @@ export function MediaSessionObserver() {
         );
       }
     } else if ((isSong || isRemoteActive) && song) {
-      title = `${song.title} - ${song.artist} | Aonsoku`;
+      title = `${song.title} - ${song.artist} | SZ Music`;
       metadataKey = `song:${song.id || song.title}:${songUsesAlbumCover}`;
 
       const metadataChanged = lastMetadataRef.current !== metadataKey;

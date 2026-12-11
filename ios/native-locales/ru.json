@@ -114,7 +114,7 @@
         "removeFromHistory": "Remove from History"
       },
       "menu": {
-        "about": "О программе Aonsoku",
+        "about": "О программе SZ Music",
         "newPlaylist": "Новый плейлист",
         "seekForward": "Вперед на 10 секунд",
         "seekBackward": "Назад на 10 секунд",
@@ -129,7 +129,7 @@
         "sleepTimerEndOfSong": "После текущей песни",
         "sleepTimerCancel": "Отменить таймер",
         "settings": "Настройки…",
-        "website": "Aonsoku на GitHub",
+        "website": "SZ Music на GitHub",
         "debug": "Native Player Debug…"
       },
       "debug": {
@@ -163,8 +163,8 @@
         "message": "Message"
       },
       "desktopImport": {
-        "title": "Import downloads from Aonsoku Desktop…",
-        "footer": "Copies the songs you downloaded in Aonsoku Desktop so they also play offline here. Aonsoku Desktop's own files are only read and are never changed or removed.",
+        "title": "Import downloads from SZ Music Desktop…",
+        "footer": "Copies the songs you downloaded in SZ Music Desktop so they also play offline here. SZ Music Desktop's own files are only read and are never changed or removed.",
         "scanning": "Looking for downloads…",
         "preparing": "Preparing…",
         "found_one": "{{count}} downloaded song · {{size}}",
@@ -178,9 +178,9 @@
         "checkAgain": "Check Again",
         "tryAgain": "Try Again",
         "choose": "Choose Folder…",
-        "chooseMessage": "Choose Aonsoku Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
+        "chooseMessage": "Choose SZ Music Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
         "choosePrompt": "Choose",
-        "unreadable": "Aonsoku can't open Aonsoku Desktop's folder. Choose it to import its downloads.",
+        "unreadable": "SZ Music can't open SZ Music Desktop's folder. Choose it to import its downloads.",
         "empty": "No downloaded songs were found in this folder.",
         "progress": "{{completed}} of {{total}} songs · {{size}}",
         "result": {
@@ -196,14 +196,14 @@
         },
         "error": {
           "unavailable": "Importing downloads isn't available on this device.",
-          "sameFolder": "That folder holds this app's own downloads. Choose Aonsoku Desktop's folder instead.",
+          "sameFolder": "That folder holds this app's own downloads. Choose SZ Music Desktop's folder instead.",
           "space": "Not enough free space: {{needed}} needed, {{available}} available.",
-          "storage": "Aonsoku can't use its own storage right now."
+          "storage": "SZ Music can't use its own storage right now."
         }
       },
       "desktopMigration": {
-        "title": "Перенести данные из Aonsoku Desktop?",
-        "message": "На этом Mac есть данные Aonsoku Desktop. Скопируйте их, чтобы продолжить с того же места без повторного входа. Исходные данные в Aonsoku Desktop не изменятся.",
+        "title": "Перенести данные из SZ Music Desktop?",
+        "message": "На этом Mac есть данные SZ Music Desktop. Скопируйте их, чтобы продолжить с того же места без повторного входа. Исходные данные в SZ Music Desktop не изменятся.",
         "account": "Учётная запись и сервер",
         "settings": "Настройки, закреплённые элементы и выбор текстов песен",
         "playback": "Очередь, позиция и история воспроизведения",
@@ -211,7 +211,7 @@
         "keychain": "Эти данные защищены записью «Aonsoku Safe Storage» в связке ключей. macOS запросит пароль для входа на этот Mac. Нажмите «Разрешить».",
         "notNow": "Не сейчас",
         "migrate": "Перенести",
-        "entry": "Перенести данные из Aonsoku Desktop…",
+        "entry": "Перенести данные из SZ Music Desktop…",
         "copying": "Копирование ваших данных…",
         "copyingDownloads": "Копирование скачанных треков…",
         "copyingDownloadsMessage": "Остальные данные уже скопированы. Копирование скачанных треков можно продолжить, пока вы слушаете музыку.",
@@ -234,9 +234,9 @@
           "downloadsLater": "Скачанные треки можно импортировать позже в разделе «Настройки ▸ {{page}}»."
         },
         "error": {
-          "keychain": "macOS не разрешила Aonsoku прочитать запись «Aonsoku Safe Storage» в связке ключей. Повторите попытку и нажмите «Разрешить» или войдите вручную.",
-          "unreadable": "Aonsoku не удалось прочитать данные Aonsoku Desktop. Вы можете войти вручную.",
-          "storage": "Aonsoku не удалось сохранить данные. Повторите попытку или войдите вручную."
+          "keychain": "macOS не разрешила SZ Music прочитать запись «Aonsoku Safe Storage» в связке ключей. Повторите попытку и нажмите «Разрешить» или войдите вручную.",
+          "unreadable": "SZ Music не удалось прочитать данные SZ Music Desktop. Вы можете войти вручную.",
+          "storage": "SZ Music не удалось сохранить данные. Повторите попытку или войдите вручную."
         }
       }
     },
@@ -245,7 +245,7 @@
       "recentlyPlayed": "Недавно прослушанное",
       "play": "Воспроизвести",
       "pause": "Пауза",
-      "emptyMessage": "Откройте Aonsoku, чтобы начать слушать",
+      "emptyMessage": "Откройте SZ Music, чтобы начать слушать",
       "name": "Сейчас играет",
       "description": "Показывает последнюю прослушанную песню и позволяет воспроизвести её или поставить на паузу."
     },

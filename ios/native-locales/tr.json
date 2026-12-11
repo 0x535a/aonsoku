@@ -114,7 +114,7 @@
         "removeFromHistory": "Remove from History"
       },
       "menu": {
-        "about": "Aonsoku Hakkında",
+        "about": "SZ Music Hakkında",
         "newPlaylist": "Yeni Çalma Listesi",
         "seekForward": "10 Saniye İleri",
         "seekBackward": "10 Saniye Geri",
@@ -129,7 +129,7 @@
         "sleepTimerEndOfSong": "Çalan Şarkı Bitince",
         "sleepTimerCancel": "Zamanlayıcıyı İptal Et",
         "settings": "Ayarlar…",
-        "website": "GitHub’da Aonsoku",
+        "website": "GitHub’da SZ Music",
         "debug": "Native Player Debug…"
       },
       "debug": {
@@ -163,8 +163,8 @@
         "message": "Message"
       },
       "desktopImport": {
-        "title": "Import downloads from Aonsoku Desktop…",
-        "footer": "Copies the songs you downloaded in Aonsoku Desktop so they also play offline here. Aonsoku Desktop's own files are only read and are never changed or removed.",
+        "title": "Import downloads from SZ Music Desktop…",
+        "footer": "Copies the songs you downloaded in SZ Music Desktop so they also play offline here. SZ Music Desktop's own files are only read and are never changed or removed.",
         "scanning": "Looking for downloads…",
         "preparing": "Preparing…",
         "found_one": "{{count}} downloaded song · {{size}}",
@@ -178,9 +178,9 @@
         "checkAgain": "Check Again",
         "tryAgain": "Try Again",
         "choose": "Choose Folder…",
-        "chooseMessage": "Choose Aonsoku Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
+        "chooseMessage": "Choose SZ Music Desktop's data folder. It is usually named Aonsoku, in Library ▸ Application Support.",
         "choosePrompt": "Choose",
-        "unreadable": "Aonsoku can't open Aonsoku Desktop's folder. Choose it to import its downloads.",
+        "unreadable": "SZ Music can't open SZ Music Desktop's folder. Choose it to import its downloads.",
         "empty": "No downloaded songs were found in this folder.",
         "progress": "{{completed}} of {{total}} songs · {{size}}",
         "result": {
@@ -196,14 +196,14 @@
         },
         "error": {
           "unavailable": "Importing downloads isn't available on this device.",
-          "sameFolder": "That folder holds this app's own downloads. Choose Aonsoku Desktop's folder instead.",
+          "sameFolder": "That folder holds this app's own downloads. Choose SZ Music Desktop's folder instead.",
           "space": "Not enough free space: {{needed}} needed, {{available}} available.",
-          "storage": "Aonsoku can't use its own storage right now."
+          "storage": "SZ Music can't use its own storage right now."
         }
       },
       "desktopMigration": {
-        "title": "Aonsoku Desktop verileri aktarılsın mı?",
-        "message": "Bu Mac’te Aonsoku Desktop verileri var. Yeniden giriş yapmadan kaldığın yerden devam etmek için verileri kopyala. Aonsoku Desktop’taki asıl veriler değişmez.",
+        "title": "SZ Music Desktop verileri aktarılsın mı?",
+        "message": "Bu Mac’te SZ Music Desktop verileri var. Yeniden giriş yapmadan kaldığın yerden devam etmek için verileri kopyala. SZ Music Desktop’taki asıl veriler değişmez.",
         "account": "Hesap ve sunucu",
         "settings": "Ayarlar, sabitlenen öğeler ve şarkı sözleriyle ilgili seçimler",
         "playback": "Kuyruk, oynatma konumu ve oynatma geçmişi",
@@ -211,7 +211,7 @@
         "keychain": "Bu veriler anahtar zincirindeki “Aonsoku Safe Storage” öğesiyle korunur. Bu yüzden macOS, bu Mac’in giriş şifresini ister. “İzin Ver”i seç.",
         "notNow": "Şimdi değil",
         "migrate": "Aktar",
-        "entry": "Aonsoku Desktop verilerini aktar…",
+        "entry": "SZ Music Desktop verilerini aktar…",
         "copying": "Verilerin kopyalanıyor…",
         "copyingDownloads": "İndirdiğin şarkılar kopyalanıyor…",
         "copyingDownloadsMessage": "Diğer veriler zaten burada. Müzik dinlerken indirilen şarkılar kopyalanmaya devam edebilir.",
@@ -231,9 +231,9 @@
           "downloadsLater": "İndirilen şarkıları daha sonra Ayarlar ▸ {{page}} bölümünden içe aktarabilirsin."
         },
         "error": {
-          "keychain": "macOS, Aonsoku’nun anahtar zincirindeki “Aonsoku Safe Storage” öğesini okumasına izin vermedi. Tekrar deneyip “İzin Ver”i seç veya elle giriş yap.",
-          "unreadable": "Aonsoku, Aonsoku Desktop verilerini okuyamadı. Bunun yerine elle giriş yapabilirsin.",
-          "storage": "Aonsoku verileri kaydedemedi. Tekrar dene veya elle giriş yap."
+          "keychain": "macOS, SZ Music’nun anahtar zincirindeki “Aonsoku Safe Storage” öğesini okumasına izin vermedi. Tekrar deneyip “İzin Ver”i seç veya elle giriş yap.",
+          "unreadable": "SZ Music, SZ Music Desktop verilerini okuyamadı. Bunun yerine elle giriş yapabilirsin.",
+          "storage": "SZ Music verileri kaydedemedi. Tekrar dene veya elle giriş yap."
         }
       }
     },
@@ -242,7 +242,7 @@
       "recentlyPlayed": "Son Çalınanlar",
       "play": "Çal",
       "pause": "Duraklat",
-      "emptyMessage": "Dinlemeye başlamak için Aonsoku’yu açın",
+      "emptyMessage": "Dinlemeye başlamak için SZ Music’yu açın",
       "name": "Şimdi Çalıyor",
       "description": "Son çaldığınız şarkıyı gösterir ve çalar ya da duraklatır."
     },

@@ -84,13 +84,6 @@
 			);
 			target = 4E5A00000000000000001501 /* AonsokuMac */;
 		};
-		4E5A00000000000000001316 /* Exceptions for "Features" folder in "AonsokuMac" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Player/DynamicPlayerArtwork.swift,
-			);
-			target = 4E5A00000000000000001501 /* AonsokuMac */;
-		};
 		4E5A00000000000000002311 /* Exceptions for "AonsokuWidget" folder in "AonsokuWidget" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -117,9 +110,6 @@
 		};
 		4E5A00000000000000001304 /* Features */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				4E5A00000000000000001316 /* Exceptions for "Features" folder in "AonsokuMac" target */,
-			);
 			path = Features;
 			sourceTree = "<group>";
 		};
@@ -561,13 +551,13 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Aonsoku/Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aonsoku;
+				INFOPLIST_KEY_CFBundleDisplayName = "SZ Music";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_ITSEncryptionExportComplianceCode = "";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Aonsoku uses your local network to reach music servers and establish direct Tailscale connections.";
-				INFOPLIST_KEY_NSSiriUsageDescription = "Aonsoku uses Siri to play music and favorite songs.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SZ Music uses your local network to reach music servers and establish direct Tailscale connections.";
+				INFOPLIST_KEY_NSSiriUsageDescription = "SZ Music uses Siri to play music and favorite songs.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -604,13 +594,13 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Aonsoku/Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aonsoku;
+				INFOPLIST_KEY_CFBundleDisplayName = "SZ Music";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_ITSEncryptionExportComplianceCode = "";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Aonsoku uses your local network to reach music servers and establish direct Tailscale connections.";
-				INFOPLIST_KEY_NSSiriUsageDescription = "Aonsoku uses Siri to play music and favorite songs.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SZ Music uses your local network to reach music servers and establish direct Tailscale connections.";
+				INFOPLIST_KEY_NSSiriUsageDescription = "SZ Music uses Siri to play music and favorite songs.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -710,7 +700,7 @@
 				DEVELOPMENT_TEAM = ZW372988NV;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AonsokuWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aonsoku;
+				INFOPLIST_KEY_CFBundleDisplayName = "SZ Music";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -740,7 +730,7 @@
 				DEVELOPMENT_TEAM = ZW372988NV;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AonsokuWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aonsoku;
+				INFOPLIST_KEY_CFBundleDisplayName = "SZ Music";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

@@ -51,6 +51,20 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        guard session.role == .windowApplication else { return session.configuration }
+
+        // An upgrade can reconnect a window created by the old SwiftUI app.
+        let configuration = UISceneConfiguration(name: "Default", sessionRole: session.role)
+        configuration.sceneClass = UIWindowScene.self
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
+    }
+
     func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
         if intent is INPlayMediaIntent || intent is INUpdateMediaAffinityIntent {
             return SiriMediaIntentHandler.shared

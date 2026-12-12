@@ -130,14 +130,16 @@ final class NowPlayingContentView: UIView {
         grabber.addInteraction(UIPointerInteraction(delegate: GrabberPointer.shared))
 
         headerArtworkButton.accessibilityLabel = t("fullscreen.playing")
-        headerArtworkButton.addAction(UIAction { [weak self] _ in self?.select(nil) }, for: .primaryActionTriggered)
+        headerArtworkButton.addAction(UIAction { [weak self] _ in
+            self?.setPanel(nil)
+        }, for: .primaryActionTriggered)
 
         panels.clipsToBounds = true
         panels.addSubview(lyricsPanel)
         panels.addSubview(queuePanel)
         lyricsPanel.onControlsHidden = { [weak self] hidden in self?.setLyricsControlsHidden(hidden) }
         queuePanel.currentMetadata = queueTitle
-        queuePanel.onShowCover = { [weak self] in self?.select(nil) }
+        queuePanel.onShowCover = { [weak self] in self?.setPanel(nil) }
         queuePanel.onGeometryChange = { [weak self] in
             guard let self, self.shownPanel == .queue else { return }
             self.onArtworkChange?(nil)
@@ -210,7 +212,7 @@ final class NowPlayingContentView: UIView {
         if lastHasMedia == true, !hasMedia { router.isNowPlayingPresented = false }
         lastHasMedia = hasMedia
         // A station has neither lyrics nor a queue.
-        if lastIsRadio == false, isRadio { select(nil, animatesSlide: false) }
+        if lastIsRadio == false, isRadio { setPanel(nil, animatesSlide: false) }
         lastIsRadio = isRadio
         if songId != lastSongId {
             lastSongId = songId
@@ -267,7 +269,7 @@ final class NowPlayingContentView: UIView {
 
     /// Shows `panel`; the wide playback column slides unless a station
     /// closed the panel.
-    private func select(_ panel: NowPlayingPanel?, animatesSlide: Bool = true) {
+    private func setPanel(_ panel: NowPlayingPanel?, animatesSlide: Bool = true) {
         lyricsControlsHidden = false
         guard peek({ state.panel }) != panel else { return }
         suppressesSlide = !animatesSlide
@@ -275,7 +277,7 @@ final class NowPlayingContentView: UIView {
     }
 
     private func toggle(_ panel: NowPlayingPanel) {
-        select(state.panel == panel ? nil : panel)
+        setPanel(state.panel == panel ? nil : panel)
     }
 
     private func setLyricsControlsHidden(_ hidden: Bool) {
@@ -311,7 +313,7 @@ final class NowPlayingContentView: UIView {
         let enteringFromCover = previous == nil && panel != nil
         lyricsPanel.isCompact = compact
         lyricsPanel.isActive = panel == .lyrics && isPresented
-        queuePanel.showsCurrentTrack = compact
+        queuePanel.showsCurrentTrack = compact && panel == .queue
         queuePanel.isActive = panel == .queue && isPresented
         panels.isUserInteractionEnabled = panel != nil
         panels.accessibilityElementsHidden = panel == nil
@@ -325,7 +327,7 @@ final class NowPlayingContentView: UIView {
             to: lyricsPanel, visible: panel == .lyrics, rise: rise, slide: slide, animated: animated
         )
         PlayerContentReveal.apply(
-            to: queuePanel, visible: compact || panel == .queue, rise: 0, slide: slide, animated: animated
+            to: queuePanel, visible: panel == .queue, rise: 0, slide: slide, animated: animated
         )
         let metadataDelay = enteringFromCover ? PlayerRevealTiming.metadataEntranceDelay : 0
         let metadataRise = panel == nil ? PlayerRevealTiming.coverMetadataRise : 0
@@ -398,6 +400,7 @@ final class NowPlayingContentView: UIView {
         controls.isUserInteractionEnabled = enabled
         bottomBar.isUserInteractionEnabled = enabled
         statusRow.isUserInteractionEnabled = isExpanded
+        headerArtworkButton.isUserInteractionEnabled = isExpanded && shownPanel == .lyrics
         coverTitle.isUserInteractionEnabled = enabled && isCoverTitleShown
         controls.accessibilityElementsHidden = hidden || !isExpanded
         bottomBar.accessibilityElementsHidden = hidden || !isExpanded

@@ -313,7 +313,7 @@ final class NowPlayingContentView: UIView {
         let enteringFromCover = previous == nil && panel != nil
         lyricsPanel.isCompact = compact
         lyricsPanel.isActive = panel == .lyrics && isPresented
-        queuePanel.showsCurrentTrack = compact && panel == .queue
+        queuePanel.showsCurrentTrack = compact
         queuePanel.isActive = panel == .queue && isPresented
         panels.isUserInteractionEnabled = panel != nil
         panels.accessibilityElementsHidden = panel == nil

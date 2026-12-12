@@ -12,7 +12,14 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   use `.github/workflows/build-macos.yml` to package an arm64 and x86_64
   universal DMG. The local `scripts/build-macos-dmg.sh` command keeps that
   universal output by default and accepts `--arm64` for an Apple Silicon-only
-  DMG. The volume and the app bundle use the SZ Music product name. Push and
+  DMG. In `.build/macos-dmg/`, both variants share `SourcePackages` and use
+  separate `DerivedData-arm64` and `DerivedData-universal` directories.
+  Xcode uses the project's `Package.resolved` and skips routine remote
+  updates. Builds in the same checkout wait on `build.lock` so `--clean`
+  can safely clear the shared checkouts and the selected variant's build
+  data. Signing keys, archives, exports and image staging live in a temporary
+  directory for each invocation.
+  The volume and the app bundle use the SZ Music product name. Push and
   PR builds sign ad hoc. Manual builds can enable
   Developer ID signing, and the main branch's Nightly and tag releases require
   it. The workflow reuses the iOS `ASC_KEY_ID`, `ASC_ISSUER_ID`, and

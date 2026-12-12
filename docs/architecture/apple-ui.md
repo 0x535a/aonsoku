@@ -130,8 +130,24 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   guide out and resamples it. Every tab's stack, not only the selected one,
   takes that frame as its horizontal safe area on both open and close, so a
   stack a selection or a move between tabs brings on screen already makes
-  room. A portrait window keeps the full content width while the sidebar
-  floats over it.
+  room. UIKit itself gives a container beside the docked sidebar the
+  sidebar's width as safe area, and an off-screen container keeps the safe
+  area it last had, so an off-screen stack is measured against the shell
+  inset by that kept safe area; measuring against the shell alone counted
+  the sidebar twice (UIKit's and ours) for the first frame back on screen.
+  Each container also applies the last column synchronously whenever its own
+  safe area or bounds change, as when UIKit first gives it the sidebar, so
+  the correction never waits for the next column update or an unrelated
+  animation. A
+  portrait window keeps the full content width while the sidebar floats over
+  it. The artwork palette and the detail band
+  show the cover's color at once, with no fade of their own: the page's
+  opening transition carries it in, and the palette's arrival never
+  animates layout. Detail pages (album, playlist, artist, Companion item)
+  draw their first frame with `ArtworkProvider.immediatePalette(for:)`,
+  the cached palette or one taken synchronously from a decoded image of the
+  cover already in memory (the card or sidebar cover just tapped), so the
+  band is in place as the page opens; it never downloads.
   Before scene deactivation, the tab controller captures the selected page's
   vertical scroll position. It corrects UIKit's inset-driven offset changes
   synchronously through reactivation so the app switcher snapshot and the live
@@ -218,9 +234,10 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   the top bar instead, and `appSafeAreaBar(edge: .top)` uses
   `safeAreaBar(edge: .top)` so pinned bars extend that blur instead of
   reserving unblurred space. The navigation controls
-  have a transparent bar background. On iPadOS 26+, top-bar Library lists align
-  the top of their native navigation button row with the floating tab capsule.
-  The navigation bar extends below its buttons. Lists reclaim
+  have a transparent bar background. On iPadOS 26+, Library lists and playlist
+  details align their native navigation button row with the floating tab capsule
+  in top-bar mode. This includes playlists opened as tabs and pushed pages.
+  The navigation bar extends below its buttons. These pages reclaim
   that vertical space on the stack's top view controller (`additionalSafeAreaInsets.top`).
   Both follow the stack's own push or pop, not the router's path: the bar moves
   along with the transition, following a swipe back as the finger moves (the
@@ -279,6 +296,49 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   `LibraryView`, `PlaylistsListView`, and iPad/Mac sidebars (excluded from
   `AddToPlaylistView`, non-editable/non-deletable, and played with `source: nil`
   for cross-device remote compatibility).
+  On a Mac (`Layout.movesPlaylistSongsInPlace`, true only there), the songs of
+  an editable playlist (not Favorite Songs, two songs or more) move by
+  dragging them on `PlaylistDetailView`: its `ForEach` has `onMove` there and
+  nil on iPhone and iPad, so a long press on a touch screen only opens the
+  row's menu. Rows
+  are keyed by position at load and song ID (`PlaylistSongRowItem`), so repeated
+  songs move on their own and a reload that keeps the order keeps the rows; the
+  Mac selection, which holds positions, follows its songs. A drop moves the rows
+  at once and saves with `PlaylistsStore.saveDraggedOrder`, one save at a time:
+  drops during a save only move the rows, and the latest order is sent once it
+  ends. That store call leaves `revision` alone, and reloads while saves run
+  keep the page's order, so the rows never jump back mid-sequence;
+  `finishDraggedOrder` then reloads the playlists and bumps `revision`, and the
+  page reads the playlist again without a toast. A failed save brings back the
+  last order the server took, toasts `playlist.form.changed` for
+  `PlaylistChangedError` or `playlist.reorder.toast.error` otherwise, and the
+  same reload brings the server's. The playing queue is not touched.
+  On touch screens (iPhone and iPad at any width) the Edit playlist form puts
+  them in order instead; there is no separate Edit order. Whoever presents
+  `GlobalSheet.editPlaylist` passes `editsOrder`: `PlaylistMenuItems` and the
+  Playlists swipe action pass `!Layout.movesPlaylistSongsInPlace`, the UIKit
+  sidebar menus and swipe action (iOS only) pass true.
+  `PlaylistEditorView` in `.edit(_:editsOrder:)` mode, for a playlist of two
+  songs or more, then shows the songs below the name, comment and
+  visibility sections: `onMove` rows (handles on iOS through
+  `appAlwaysEditing(_:)`, set on the form only then; rows without `onMove`
+  get none, so the fields edit as usual) keyed by position and song ID, so
+  repeated songs move on their own. They load with
+  `LibraryRepository.refreshedPlaylist` (`Library.refreshPlaylist`) when the
+  form opens; while they load or after a failure (a spinner, or
+  `ErrorStateView` with retry), Save sends only the fields. The form's one
+  Save calls `PlaylistsStore.update`, unless the fields equal the ones it
+  saved last (a retry does not send them again), then, only when the order
+  differs from the loaded one, `PlaylistsStore.reorder`
+  (`Library.reorderPlaylist`, one `createPlaylist?playlistId=` request). The
+  core writes nothing unless the songs are a permutation of the server's; the
+  repository maps its `playlistChanged` to `PlaylistChangedError`, and the
+  store reloads and bumps `revision` either way. All saved toasts
+  `playlist.form.edit.toast.success` once and closes; failed fields toast
+  `playlist.form.edit.toast.error`, `PlaylistChangedError` toasts
+  `playlist.form.changed` and reloads the songs, any other order failure
+  toasts `playlist.reorder.toast.error`, and the form stays open each time.
+  A changed order also stops the sheet from being swiped away.
   At regular iPad width, Search shows a full-width search field with no page
   heading. On iPadOS 26+ on the Search root, the empty navigation bar stays
   hidden in both sidebar and top-bar modes: with the sidebar open, the field
@@ -417,7 +477,12 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   `.progressLabels`, with elapsed/remaining labels and the quality badge in
   its independently sized center slot, and seeks on release. Volume uses
   `.volumeIcons`, including inertia and elastic limits, with coalesced store
-  updates and an exact trailing value.
+  updates and an exact trailing value. The full-screen slider follows local
+  system volume changes with a 180ms ease-out, retargeting from its current
+  value on each change. Touch interrupts the animation and Reduce Motion
+  applies the value immediately. After the trailing write, local volume
+  resumes following the system. Only a remote target holds the drag value
+  for its delayed response.
   Opening, closing and a cancelled pan's return run on
   `PlayerTransitionClock`, a display-link spring with a completion. Each frame
   mixes the geometry captured when the transition began with the live target
@@ -463,8 +528,10 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   including paused scaling (`PlayerMotion.pausedCover`) and interactive
   collapse; never add separate current-track images to them.
   Full-screen layouts share one compact transport/slider layout
-  (`TransportControlsView`, scale 0.85, with 6pt vertical transport padding)
-  across all pages. `NowPlayingState` stores the landscape panel in app
+  (`TransportControlsView`, scale 0.85, with 6pt base vertical transport
+  padding that opens proportionally on tall regular-width portrait windows so
+  the controls breathe instead of packing at the bottom). `NowPlayingState`
+  stores the landscape panel in app
   preferences and restores it if the first opening after launch is in
   landscape.
   Regular-width landscape windows at least 900pt wide use the wide layout
@@ -478,7 +545,11 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   so it stays locked above the title and controls, and snaps with the column
   under Reduce Motion or a resize. On iPad the container uses the window's last
   active bounds and safe area when its view reports a conflicting aspect
-  ratio during scene restoration. Window relayout is immediate. Opening or
+  ratio during scene restoration, outside an active rotation. During
+  `viewWillTransition(to:with:)`, the container lifts the surface mask when
+  stationary, animates the cover frame, clip, corner radius and shadow with
+  UIKit's rotation transition, and crossfades Wide <-> Compact metadata and
+  queue snapshots across staggered keyframes so titles never double-draw. Opening or
   closing the side panel from the full-screen player's controls animates the
   playback column. The grabber and bottom actions stay fixed; both action
   groups sit the same distance in from the window's sides, the first glyph
@@ -499,17 +570,21 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   positions the column immediately and fades the right panel. On compact
   layouts, `NowPlayingCompactLayout` positions the cover/lyrics metadata and
   the cover slots above those controls. The metadata stays mounted.
-  Leaving the cover page moves its title/actions upward toward the compact
-  header, scales them to 0.85 and fades them out; returning reveals them
-  from 64pt below. Compact lyrics/queue metadata crossfades in place between
-  those pages and moves downward only when returning to the cover page.
-  Entering a panel from the cover delays its compact metadata by 160ms.
-  Compact lyrics, queue rows and section headers float up 24pt after a 140ms
-  delay, with a 380ms zero-bounce spring and fade; outgoing content fades
-  downward over 180ms (`PlayerContentReveal`, `PlayerRevealTiming`). The
-  reveal transforms rows and headers only, leaving the table, the current
-  song's cover slot and the viewport stationary. The content viewport clips
-  these effects above the fixed playback controls.
+  On compact page changes, each metadata row (title, artist, Favorite and More)
+  moves and fades as one unit on the artwork spring (`PlayerMotion.pageTransition`).
+  Cover <-> panel transitions mirror each other: the cover row rides directly
+  beneath the artwork's bottom edge (`artwork.maxY`), fading out as the cover
+  shrinks and fading back in beneath the expanding cover on return, while the
+  compact header row fades in and out in place beside the thumbnail. Direct
+  switches between Lyrics and a pinned Queue crossfade the header in place
+  without vertical bounce. Reduce Motion keeps all text in place with linear
+  crossfades.
+  Compact lyrics and queue rows synchronize with the same artwork clock:
+  entering panels wait until the cover clears the top area before rising and
+  fading in; leaving panels fade downward ahead of the expanding cover. The
+  queue table moves inside a fixed clipping viewport without changing its
+  scroll offset, and its current-song cell compensates for the move so its
+  artwork slot and actions stay aligned.
   Page buttons (`NowPlayingPanelButton`) animate their selection appearance
   while staying bottom-aligned. In the compact footer the outer glyphs (Lyrics,
   Queue) line up with the controls' edges and the middle buttons share the
@@ -526,26 +601,36 @@ The UIKit shell and player and the SwiftUI pages of ios/Aonsoku. The macOS targe
   without content movement and a short linear artwork transition. Page
   selection and cover moves animate only through their own reveal and
   springs, never an enclosing animation block.
-  In compact layouts, manually scrolling down through synced or plain lyrics
-  collapses the footer (progress, transport, volume and bottom actions) and expands the lyrics
-  viewport. Scrolling back or tapping lyrics restores it, as do changing panels,
-  songs or fullscreen presentation. Playback-following scrolls and viewport
-  resize callbacks do not toggle the footer. The footer stays mounted to retain
-  slider state, with hit testing and accessibility disabled while collapsed.
-  Collapsed sliders also stop excluding touches from the player dismiss pan.
+  In the portrait full-screen lyrics page, an upward pan at 450pt/s slides
+  the footer (progress, transport, volume and bottom actions) out and expands
+  the lyrics viewport. A downward pan at the same speed or a tap restores it.
+  The first natural playback-following scroll after opening the lyrics page
+  also hides the footer. Entering a different panel or reopening the player
+  resets this trigger. Initial positioning, seeks, resizing and scroll
+  deceleration skip it. The footer stays mounted to retain slider state,
+  with hit testing and accessibility disabled while hidden. Reduce Motion
+  fades the footer. A pan starting on lyrics while the footer is hidden
+  can recover it at the top of the lyrics without dismissing the player.
   The compact queue (`QueuePanelView`) is one `UITableView` matching the
   progress bar width and extending directly to its top edge: history, a
   current-track metadata row with the cover's slot, then the upcoming
-  section with pinned mode/title controls. Cover/lyrics metadata stays
-  mounted but is invisible, noninteractive and accessibility-hidden while
-  the queue owns that row, so scrolling also starts on its buttons. The sole
-  artwork follows the slot's scroll frame frame by frame during dragging and
-  deceleration; no second current-track image is created.
+  section with pinned mode/title controls. Rows start hidden in the compact
+  layout and follow queue activation. A pinned header moves and fades with
+  its background. The entire live table hides when Queue is deselected, even
+  if history is still scrolling. Leaving Queue captures a clipped snapshot:
+  pinned exits draw the upcoming rows below the current song falling and
+  fading as the cover expands, and scrolled exits fade the visible list out
+  with an edge mask.
+  Cover/lyrics metadata stays mounted. It gives up visibility, touches and
+  accessibility while the queue owns that row, so scrolling also starts on
+  its buttons. The same artwork follows the slot on every frame during
+  dragging and deceleration.
   A persistent rectangular clip view bounds queue artwork to its viewport
-  vertically, while spanning the full player width so the cover's shadow can
-  extend into the page margins. It expands to the full surface on other
-  pages; never replace the artwork's clip or let a scrolling cover paint
-  over transport controls.
+  vertically (leaving 16pt of top shadow headroom while the header cover rests,
+  tightening to the viewport edge once scrolled), while spanning the full player
+  width so the cover's shadow can extend into the page margins. It expands to
+  the full surface on other pages; never replace the artwork's clip or let a
+  scrolling cover paint over transport controls.
   Every compact queue entry, including reopening fullscreen with Queue
   selected, positions the current track at the top. The queue registers a
   synchronous preparation callback (`NowPlayingState.prepareQueueForPresentation`)

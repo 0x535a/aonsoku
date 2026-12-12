@@ -240,6 +240,9 @@ final class PlatformCoreAudioPlayer: CoreAudioPlayerBackend {
         endOfStreamTracker.reset()
         await player.seek(to: CMTime(seconds: max(0, request.positionSec), preferredTimescale: 1_000))
         guard player.currentItem === item, loadGeneration == generation else { throw CancellationError() }
+        // Repeat-one replays the same load by seeking to the start, so the
+        // item may reach its end again and must be able to report it.
+        endedGeneration = nil
         if let generation, player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
             startWaitingChecks(item: item, generation: generation)
         }
@@ -371,13 +374,19 @@ final class PlatformCoreAudioPlayer: CoreAudioPlayerBackend {
                     return
                 }
                 let duration = item.duration.seconds
+                let position = self.player.currentTime().seconds
+                let bufferedEnd = Self.bufferedEnd(for: item)
+                // At the end of a stream AVPlayer can keep waiting with
+                // isPlaybackBufferEmpty still false, so nothing loaded ahead
+                // of the playhead counts as an empty buffer too.
+                let nothingAhead = position.isFinite && bufferedEnd - position < 0.5
                 if Self.shouldFinishStalledTail(
                     tracker: &self.endOfStreamTracker,
                     isWaiting: true,
-                    bufferIsEmpty: item.isPlaybackBufferEmpty,
-                    position: self.player.currentTime().seconds,
+                    bufferIsEmpty: item.isPlaybackBufferEmpty || nothingAhead,
+                    position: position,
                     duration: duration,
-                    bufferedEnd: Self.bufferedEnd(for: item)
+                    bufferedEnd: bufferedEnd
                 ) {
                     NativeLogger.shared.info("Finished stalled tail generation=\(generation)", source: "CoreAudio")
                     self.emitEndedOnce(generation: generation)

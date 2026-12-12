@@ -205,7 +205,10 @@ enum GlobalSheet: Identifiable {
     case songInfo(Song)
     case addToPlaylist([Song])
     case createPlaylist(songs: [Song])
-    case editPlaylist(Playlist)
+    /// `editsOrder`: the form also puts the songs in order, where the
+    /// presenting page does not move them by dragging
+    /// (`Layout.movesPlaylistSongsInPlace`).
+    case editPlaylist(Playlist, editsOrder: Bool)
     case radioEditor(RadioStation?)
     /// Cross-device playback: this device, devices to control and playback
     /// to continue here.
@@ -218,7 +221,7 @@ enum GlobalSheet: Identifiable {
         case let .songInfo(song): "songInfo:\(song.id)"
         case let .addToPlaylist(songs): "addToPlaylist:\(songs.map(\.id).joined(separator: ","))"
         case .createPlaylist: "createPlaylist"
-        case let .editPlaylist(playlist): "editPlaylist:\(playlist.id)"
+        case let .editPlaylist(playlist, _): "editPlaylist:\(playlist.id)"
         case let .radioEditor(station): "radioEditor:\(station?.id ?? "new")"
         case .devices: "devices"
         case .lyricsSettings: "lyricsSettings"
@@ -243,8 +246,16 @@ enum SettingsPage: Hashable {
 /// Playlist entries waiting for the user to confirm removing them.
 struct PlaylistSongRemoval: Equatable {
     let playlistId: String
-    /// Positions in the playlist, which may hold a song more than once.
-    let indexes: [Int]
+    /// Positions in the playlist, which may hold a song more than once,
+    /// with the song seen at each, so a playlist changed meanwhile is left
+    /// alone.
+    let entries: [PlaylistEntry]
+}
+
+extension PlaylistSongRemoval {
+    init(playlistId: String, index: Int, songId: String) {
+        self.init(playlistId: playlistId, entries: [PlaylistEntry(index: index, songId: songId)])
+    }
 }
 
 /// Navigation and presentation state for the signed-in interface. It knows

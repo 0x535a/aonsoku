@@ -1,19 +1,19 @@
-import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import {
-  MonitorSpeaker,
+  ArrowRight,
+  Cast,
   Laptop,
+  MonitorSpeaker,
+  Radio,
   Smartphone,
   Tv,
-  Cast,
-  ArrowRight,
-  Radio,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { subsonic } from "@/service/subsonic";
+import { useTranslation } from "react-i18next";
 import { CachedImage } from "@/app/components/cover-image/cached-image";
-import { useDevicePlaybackModels } from "./use-device-playback-models";
-import type { DevicePlaybackModel } from "./types";
 import { cn } from "@/lib/utils";
+import { subsonic } from "@/service/subsonic";
+import type { DevicePlaybackModel } from "./types";
+import { useDevicePlaybackModels } from "./use-device-playback-models";
 
 function useSongInfo(songId: string | undefined) {
   return useQuery({

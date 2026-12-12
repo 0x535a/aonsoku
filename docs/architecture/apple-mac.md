@@ -167,6 +167,9 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   the page, so `Mac/Shell/MacSheetChrome` draws the bar over the page; only the
   editors, an `AppEditorStack`, have Cancel and Save below their forms, on the
   theme's bar color rather than the sheet's material.
+  The Mac's Edit playlist form never lists the songs to put in order: the
+  playlist page moves them by dragging instead (`Layout.movesPlaylistSongsInPlace`
+  is always true), so `GlobalSheet.editPlaylist` comes with `editsOrder` false.
   The library's songs, a genre's, an artist's and the favorite ones are a `Table`
   (`Mac/Library/MacSongTable`, the Mac's `SongCollectionView`): titles with the
   song's menu on hover, the download mark, duration, artist, album, genre, favorite and
@@ -183,12 +186,19 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   from the page edges and use the system foreground for text and controls on
   selected songs. A click selects. A double-click or Return plays from the first
   selected row. The right-click menu is `SongSelectionMenuItems` (Play, then the song's own
-  menu for one song, or Play Next, Add to Queue, Add to Playlist, Like and
-  Download for several), all through `appSelectionMenu`. Delete removes the
-  selection from the user's own playlist, after the usual confirmation, unlikes
+  menu for one song, or Play Next, Add to Queue, Add to Playlist, Like,
+  Download and Skip when shuffling for several), all through `appSelectionMenu`. Delete removes the
+  selection from the user's own playlist, after the usual confirmation (a
+  playlist page drops its selection whenever a reload changes its songs, and
+  moves it with songs the user drags), unlikes
   it in Favorite Songs, after asking too, or removes it from Downloads
   (`appDeleteCommand`), and rows drag onto sidebar playlists
-  (`appDraggableSongs`). Inside such a list `SongRow` reads
+  (`appDraggableSongs`). On the page of the user's own playlist the rows also
+  move within the list (`onMove`, saved on each drop; see apple-ui.md). A
+  `draggable` row would stop the list from moving it, so there `SongRow`
+  (`isMovable`) hands the songs to the list's own drag through
+  `itemProvider`, registering the same `MacSongTransfer`; a drag of several
+  selected rows then carries all their songs. Inside such a list `SongRow` reads
   `appRowsSelectable`: it leaves clicks and its menu to the list and shows a
   play button and its menu button on hover. Outside a list, as in an artist's
   popular songs, a Mac row plays on a click and shows them over a hover
@@ -319,8 +329,11 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   bar's buttons dim and shrink on a spring. The window's
   toolbar stays above it with only a light chevron that closes it (the
   page's toolbar items, title, Back and search field step aside), the covered
-  page gives up the keyboard until it shows again and VoiceOver sees only the
-  player. Esc and ⌃⌘I close it too. A Mac has no pull gesture and no grabber:
+  page gives up the keyboard until it shows again, hides once the player
+  finishes opening (reappearing as closing starts), and VoiceOver sees only the
+  player; while open, the player absorbs mouse, scroll and drop events below
+  the toolbar strip so drags and clicks do not pass through behind it. Esc and
+  ⌃⌘I close it too. A Mac has no pull gesture and no grabber:
   the capsules and the side panel start 24 points under the 52-point
   toolbar. The playback column always holds one tight group like the web
   player's (`MacCoverGroup`), at most 480 wide: the cover (at most the
@@ -359,15 +372,19 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   AppKit reports those as reentrant table operations.
   The menu bar is AppKit (`Mac/App/MacMainMenu`, installed by
   `MacAppDelegate`): the app menu (About, Settings… ⌘,, Services, Hide, Quit),
-  File (New Playlist ⌘N, Close), Edit (the text commands, then Search… ⌘F,
-  which opens Search and focuses its field), View (Show/Hide Now Playing ⌃⌘I,
-  Lyrics ⌥⌘L, Queue ⌥⌘U, Go to Current Song ⌘L for its album, Back ⌘[ and
-  Forward ⌘], Enter Full Screen ⌃⌘F), Playback (Play/Pause Space, Next ⌘→,
-  Previous ⌘←, ten seconds on or back ⌥⌘→/⌥⌘←, volume ⌘↑/⌘↓, Shuffle, Repeat
-  off/all/one through `PlayerStore.setRepeatMode`, Like, the sleep timer),
-  Library (Sync Now ⌘R, and Cancel while a sync runs), Window (Minimize, Zoom,
-  the main window, the only window it lists, and Bring All to Front) and Help
-  (the repository, Native Player Debug…). The app's items are titled through
+  File (New Playlist ⌘N; Sync Now, and Cancel while a sync runs; Close), Edit (the text commands), View (Home ⌘1,
+  Library ⌘2 for the first library row the sidebar shows, Search… ⌘F, which
+  opens Search and focuses its field; Back ⌘[ and Forward ⌘]; Show/Hide Now
+  Playing ⌃⌘I, Lyrics ⌥⌘L, Queue ⌥⌘U; Enter Full Screen ⌃⌘F), Playback
+  (Play/Pause Space, Next ⌘→, Previous ⌘←, ten seconds on or back ⌥⌘→/⌥⌘←,
+  volume ⌘↑/⌘↓ by a tenth, Shuffle ⌘S, Repeat off/all/one through
+  `PlayerStore.setRepeatMode` with a hidden ⌘R item stepping through the
+  modes, Go to Current Song ⌘L for its album, Like, the sleep timer), Window (Minimize, Zoom, the main
+  window, the only window it lists, Native Player Debug…, and Bring All to
+  Front) and Help (SZ Music on GitHub). This layout and these shortcuts are the
+  one menu bar of every client that has one: the iPad (`iOS/App/AppCommands`)
+  and the Electron app on macOS (`electron/main/core/menu.ts`) lay out the
+  same menus; ⌘S and ⌘R match the web's player hotkeys. The app's items are titled through
   the Localizer and retitled when the language changes; the system's keep the
   system's titles (`MacSystemMenuText`). AppKit asks `validateMenuItem(_:)` as
   a menu opens and before a key equivalent acts, so titles, check marks and
@@ -393,7 +410,7 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   Manager sheet for `.cacheManager`), or calls `aboutWindowOpener` for
   `.about`, which opens the About window (`MacAboutWindowController`, window
   `MacWindowID.about`, showing `MacAboutView`) as SZ Music ▸ About SZ Music does.
-  Help ▸ Native Player Debug… opens `Mac/Debug/MacDebugView` (window
+  Window ▸ Native Player Debug… opens `Mac/Debug/MacDebugView` (window
   `MacWindowID.debug`, `MacDebugWindowController`), which
   replaces iOS's shake gesture: Playback (what plays, transport, the queues),
   Info (buffer, connection, memory, version) and Logs (level, source and text

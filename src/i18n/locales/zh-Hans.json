@@ -282,6 +282,7 @@
     },
     "removeDownload": "移除下载",
     "removeFromQueue": "从队列中移除",
+    "skipInShuffle": "随机播放时跳过",
     "unlike": "取消喜欢",
     "unpin": "取消固定"
   },
@@ -328,6 +329,13 @@
     },
     "duration": "约 {{duration}}",
     "form": {
+      "addSong": {
+        "toast": {
+          "success": "已添加到“{{name}}”",
+          "error": "添加到播放列表失败！"
+        }
+      },
+      "changed": "播放列表已在别处更改，请重试。",
       "create": {
         "button": "创建",
         "title": "创建播放列表",
@@ -377,6 +385,11 @@
     "headline": "播放列表",
     "noSongList": "这个播放列表没有任何歌曲！",
     "refresh": "刷新播放列表",
+    "reorder": {
+      "toast": {
+        "error": "播放列表顺序保存失败！"
+      }
+    },
     "songCount_one": "{{count}} 首歌曲",
     "songCount_other": "{{count}} 首歌曲"
   },
@@ -640,6 +653,12 @@
         "motionSpeed": "Motion 运动速度",
         "motionSpeedInfo": "24 FPS 无缝循环：0.5× / 0.75× / 1× / 1.5× / 2× 对应 12 / 8 / 6 / 4 / 3 秒。静态与快速整体运动回退保持原样。",
         "motionDefault": "当前默认"
+      },
+      "shuffle": {
+        "group": "随机播放",
+        "skipInPlaylists": {
+          "label": "播放列表随机播放时也跳过"
+        }
       }
     },
     "content": {
@@ -826,7 +845,9 @@
         "continueConfirmTitle": "在此设备上继续播放？",
         "continueConfirmDesc": "这将替换此设备上当前的播放。",
         "currentLocal": "此设备当前播放",
-        "willContinue": "将从 {{name}} 继续"
+        "willContinue": "将从 {{name}} 继续",
+        "online": "在线",
+        "offline": "离线"
       },
       "handoff": {
         "prepare": "正在准备曲目…",
@@ -1720,5 +1741,32 @@
       "stationEmpty": "这个电台暂时没有可播放的歌曲。",
       "stationFailed": "电台无法开始：{{message}}"
     }
+  },
+  "appMenu": {
+    "file": "文件",
+    "edit": "编辑",
+    "view": "显示",
+    "window": "窗口",
+    "help": "帮助",
+    "about": "关于 {{appName}}",
+    "newPlaylist": "新建播放列表",
+    "settings": "设置…",
+    "seekForward": "快进 10 秒",
+    "seekBackward": "快退 10 秒",
+    "increaseVolume": "提高音量",
+    "decreaseVolume": "降低音量",
+    "repeatOff": "关闭",
+    "repeatAll": "全部",
+    "repeatOne": "单曲",
+    "goToCurrentSong": "前往当前歌曲",
+    "sleepTimer": "睡眠定时",
+    "sleepTimerMinutes": "{{count}} 分钟",
+    "sleepTimerEndOfSong": "当前歌曲结束时",
+    "sleepTimerCancel": "取消定时",
+    "website": "GitHub 上的 {{appName}}",
+    "debug": "Native Player Debug…",
+    "forward": "前进",
+    "showNowPlaying": "显示正在播放",
+    "hideNowPlaying": "隐藏正在播放"
   }
 }

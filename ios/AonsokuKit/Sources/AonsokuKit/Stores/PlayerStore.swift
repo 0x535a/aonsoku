@@ -164,6 +164,9 @@ public final class PlayerStore {
     /// The account's track-cover albums; queue items bake the cover it picks.
     /// Set by the app model.
     @PerceptionIgnored public weak var trackCovers: AlbumTrackCoverStore?
+    /// The account's "Skip when shuffling" marks; the shuffled start song is
+    /// picked among the songs they leave in. Set by the app model.
+    @PerceptionIgnored public weak var shuffleExclusions: ShuffleExclusionStore?
 
     @PerceptionIgnored public let audio: AudioService
     @PerceptionIgnored public let repository: LibraryRepository
@@ -251,16 +254,25 @@ public final class PlayerStore {
 
     // MARK: Lifecycle
 
-    /// Subscribes to `AudioService`'s radio events and starts observing the
-    /// core's playback. Call once after sign-in.
+    /// Observes the output volume, native radio and the core's song playback.
+    /// Call once after sign-in.
     public func start() {
         if audioSubscription == nil {
-            // Native audio events only describe radio; Core reports songs.
             audioSubscription = audio.subscribe { [weak self] event in
                 Task { @MainActor [weak self] in
-                    guard let self, self.radio != nil else { return }
+                    guard let self else { return }
+                    switch event {
+                    case .systemVolumeChanged where PlatformAudio.controlsSystemVolume:
+                        break
+                    default:
+                        // Core reports song playback. The other native events describe radio.
+                        guard self.radio != nil else { return }
+                    }
                     self.handle(event)
                 }
+            }
+            if PlatformAudio.controlsSystemVolume {
+                localVolume = Double(audio.systemVolume)
             }
         }
         startCoreObservation(playback: corePlayback, queue: coreQueue)
@@ -315,7 +327,7 @@ public final class PlayerStore {
     ) {
         selectionGeneration += 1
         guard !songs.isEmpty else { return }
-        let requestedIndex = index ?? (shuffle ? randomShuffleStartIndex(for: songs) : 0)
+        let requestedIndex = index ?? (shuffle ? randomShuffleStartIndex(for: songs, source: source) : 0)
         let clampedIndex = min(max(requestedIndex, 0), songs.count - 1)
 
         if !shuffle,
@@ -675,7 +687,9 @@ public final class PlayerStore {
             recoveryState: buffer?.recovering == true ? "retrying stream" : "idle",
             repeatMode: repeatMode.rawValue, shuffleEnabled: isShuffleActive,
             queueIndex: current?.tier == .context ? current?.index ?? 0 : queue.history.last?.index ?? 0,
-            queueItemCount: context.count, queue: context.map(item), userQueue: userQueue.map(item)
+            queueItemCount: context.count, queue: context.map(item), userQueue: userQueue.map(item),
+            sourceName: queue.sourceName, isRadio: radio != nil,
+            isRemote: remote != nil, remoteDeviceName: remote?.deviceName
         )
     }
 
@@ -939,7 +953,8 @@ public final class PlayerStore {
             errorMessage = message
             isBuffering = false
         case .systemVolumeChanged(let value):
-            localVolume = Double(value)
+            // Read the latest system value after hopping to the main actor.
+            localVolume = Double(PlatformAudio.controlsSystemVolume ? audio.systemVolume : value)
         case .sleepTimerFired:
             sleepTimer = .off
         case .interruptionChanged, .downloadProgress,
@@ -1134,12 +1149,24 @@ public final class PlayerStore {
         playbackStarts += 1
     }
 
-    private func randomShuffleStartIndex(for songs: [Song]) -> Int {
+    private func randomShuffleStartIndex(for songs: [Song], source: QueueSource?) -> Int {
         let history = target.isRemote ? [] : (lastSnapshot?.shuffleStartHistory ?? [])
+        let skip = shuffleSkip
+        let applies = skip.applies(to: source)
         return NativeShuffleEngine().pickRandomStartIndex(
             count: songs.count,
             startHistory: history,
-            getId: { songs[$0].id }
+            getId: { songs[$0].id },
+            isEligible: applies ? { !skip.skips(songId: songs[$0].id, albumId: songs[$0].albumId) } : nil
+        )
+    }
+
+    /// The marks and the setting a shuffle on this device follows.
+    private var shuffleSkip: ShuffleSkip {
+        ShuffleSkip(
+            songIds: shuffleExclusions?.songIds ?? [],
+            albumIds: shuffleExclusions?.albumIds ?? [],
+            skipInPlaylists: settings.settings.playback.shuffleSkipInPlaylists
         )
     }
 
@@ -1149,8 +1176,9 @@ public final class PlayerStore {
             queue.current?.song.id == songs[index].id,
             queue.source == source
         else { return false }
+        // Repeat-all continues past the selection's end, so compare its start.
         let active = ([queue.current].compactMap { $0 } + queue.upNext).map(\.song.id)
-        return active == Array(songs[index...]).map(\.id)
+        return active.starts(with: songs[index...].map(\.id))
     }
 
     private func sendRemotePlayback(
@@ -1471,6 +1499,14 @@ extension PlayerStore {
         runCore { playback, _ in try await playback.setReplayGainConfig(settings.coreSettings) }
     }
 
+    /// Hands the current marks and setting to the core's queue, which keeps
+    /// them for the next shuffle. The core starts each account's queue with
+    /// nothing skipped, so this runs after `start()` and on every change.
+    func setCoreShuffleSkip() {
+        let skip = shuffleSkip.core
+        runCore { _, queue in try await queue.setShuffleSkip(skip) }
+    }
+
     private func setLocalShuffle(_ enabled: Bool) {
         runCore { _, queue in _ = try await queue.setShuffle(.init(active: enabled)) }
     }
@@ -1504,8 +1540,9 @@ extension PlayerStore {
         source: AonsokuCoreGenerated.QueueSourceId?, name: String? = nil,
         playback: PlaybackClient, queue: QueueClient
     ) async throws {
-        _ = try await queue.setContextQueue(.init(currentIndex: index, songs: songs, sourceId: source, sourceName: name))
-        try await playback.playAtIndex(.init(index: index))
+        // The core starts the queue at the selected song: play where it put it.
+        let started = try await queue.setContextQueue(.init(currentIndex: index, songs: songs, sourceId: source, sourceName: name))
+        try await playback.playAtIndex(.init(index: started.state.contextQueue.currentIndex))
         if shuffle { _ = try await queue.setShuffle(.init(active: true)) }
     }
 

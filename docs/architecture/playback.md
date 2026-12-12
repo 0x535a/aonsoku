@@ -17,6 +17,18 @@ then resume the same context song from its start. The context index is held
 while the user queue plays. With no context song, the last user-queued song
 repeats.
 
+Every stack plays a selection the Web way: the queue starts at the chosen
+song, shuffle keeps it first and shuffles the rest, and repeat-all repeats the
+order just played (shuffled too) instead of reshuffling; Previous on the
+queue's first song restarts it. The core queue implements this for Android,
+iOS and macOS, and Electron's renderer mirrors the desktop engine's repeat
+append; see the Queue domain in `unified-core.md`. On Electron the renderer
+keeps the selection as its source queue while it holds every song in main's
+queue, since main's queue is only the window from the chosen song (doubled by
+repeat-all); turning shuffle off inside a repeat copy keeps the playing song.
+Removing a song drops it from the selection once no queued copy remains, as
+the core's original order does, so a later rebuild does not bring it back.
+
 Waiting for audio looks the same on every stack, after the native iOS player.
 Once this device's song has waited 800ms for audio while meant to play, the
 full player's progress track shows moving stripes over the part still to play:
@@ -129,6 +141,13 @@ Key files:
   Native Apple does the same through `Queue.updateContextQueue` in
   `PlayerStore`, and Android through `Queue.updateContextQueue` in
   `CorePlayback.appendToContext` (`PlayerController.appendCompanionPreviews`).
+  "Skip when shuffling": the renderer builds its own filtered shuffles (see
+  web-electron.md) and `NativeShuffleSkipObserver` pushes the marks and the
+  `skipInPlaylists` setting to main with `setShuffleSkip` on start and on
+  every change; `DesktopQueueEngine.setShuffleSkip` hands them to the core
+  `QueueEngine`, so shuffles main runs itself (remote `set_shuffle`,
+  `play_album`/`play_playlist` with shuffle) skip the same songs. It only
+  stores the set and never reorders the queue.
   Special desktop volume behavior: the
   Electron bridge keeps the mobile `setSystemVolume` method name for contract
   parity, but it controls only the embedded player/libmpv volume and must not
@@ -315,7 +334,8 @@ feature-consistent**:
 
 A developer/debug window mirroring the mobile `DebugViewController` /
 `DebugActivity` (Playback / Info / Logs tabs, 2s auto-refresh). Entry point is
-macOS-only, under the View application menu ("Native Player Debug…"); other
+macOS-only, under the Window menu ("Native Player Debug…"), as on the native
+Mac app and the iPad; other
 platforms have no menu entry yet. The window is a standalone `BrowserWindow`
 that loads the dedicated Electron-only renderer entry
 `electron/renderer/native-debug/index.html` (not part of the shared `src/` SPA).

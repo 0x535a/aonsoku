@@ -3,6 +3,10 @@ import type { PlaybackSnapshot } from "@/coordination/types";
 import { seekPlaybackTarget } from "@/player/playback/backend-registry";
 import { getNativeQueueController } from "@/player/queue-controller";
 import { shouldConfirmQueueReplacement } from "@/player/queue-replacement";
+import {
+  shuffleSkipPredicate,
+  shuffleStartEligibility,
+} from "@/player/shuffle-skip";
 import { usePlaybackReplacementStore } from "@/store/playback-replacement.store";
 import { useSleepTimerStore } from "@/store/sleep-timer.store";
 import { LanControlMessageType } from "@/types/lanControl";
@@ -32,6 +36,7 @@ import {
   applyShuffleOff,
   applyShuffleOn,
   buildContextQueueSongs,
+  dropRemovedSourceSong,
   emptyContextQueue,
   findSongTier,
   getCurrentSong,
@@ -307,6 +312,12 @@ export function createQueueActions(shared: SharedDeps) {
     ) => {
       if (!songlist || songlist.length === 0) return;
 
+      const isSkipped = shuffle
+        ? shuffleSkipPredicate<ISong>(
+            normalizeSourceId(sourceId),
+            get().settings.shuffle.skipInPlaylists,
+          )
+        : undefined;
       let targetIndex = index;
       if (shuffle && (targetIndex === null || targetIndex === undefined)) {
         const startHistory = get().songlist.shuffleStartHistory ?? [];
@@ -314,6 +325,8 @@ export function createQueueActions(shared: SharedDeps) {
           songlist.length,
           startHistory,
           (i) => songlist[i].id,
+          Math.random,
+          shuffleStartEligibility(songlist, isSkipped),
         );
       } else if (targetIndex === null || targetIndex === undefined) {
         targetIndex = 0;
@@ -428,6 +441,8 @@ export function createQueueActions(shared: SharedDeps) {
           targetIndex,
           get().playerState.loopState,
           true,
+          undefined,
+          isSkipped,
         );
         const updatedStartHistory = pushToHistory(
           startHistory,
@@ -748,7 +763,11 @@ export function createQueueActions(shared: SharedDeps) {
       getNativeQueueController()?.pushContextQueue();
     },
 
-    removeSongFromQueue: (id: string, tier?: QueueTier, queueIndex?: number) => {
+    removeSongFromQueue: (
+      id: string,
+      tier?: QueueTier,
+      queueIndex?: number,
+    ) => {
       if (isRemoteActive()) return;
 
       const nativeController = getNativeQueueController();
@@ -762,7 +781,8 @@ export function createQueueActions(shared: SharedDeps) {
 
       if (detectedTier === "user") {
         const { userQueue, isInUserQueue } = get().songlist;
-        const removedIndex = queueIndex ?? userQueue.songs.findIndex((s) => s.id === id);
+        const removedIndex =
+          queueIndex ?? userQueue.songs.findIndex((s) => s.id === id);
         if (userQueue.songs[removedIndex]?.id !== id) return;
         if (removedIndex === -1) return;
 
@@ -783,7 +803,8 @@ export function createQueueActions(shared: SharedDeps) {
       }
 
       const { contextQueue, isInUserQueue } = get().songlist;
-      const removedIndex = queueIndex ?? contextQueue.songs.findIndex((s) => s.id === id);
+      const removedIndex =
+        queueIndex ?? contextQueue.songs.findIndex((s) => s.id === id);
       if (contextQueue.songs[removedIndex]?.id !== id) return;
       if (removedIndex === -1) return;
 
@@ -819,6 +840,7 @@ export function createQueueActions(shared: SharedDeps) {
         state.songlist.contextQueue.currentIndex = newIndex;
         state.songlist.originalContextSongs =
           state.songlist.originalContextSongs.filter((s) => s.id !== id);
+        dropRemovedSourceSong(state.songlist, id);
         if (shouldResetProgress) {
           state.playerProgress.progress = 0;
           state.playerProgress.bufferedProgress = 0;
@@ -916,8 +938,16 @@ export function createQueueActions(shared: SharedDeps) {
           applyShuffleOff(state.songlist, state.playerState.loopState);
         });
       } else {
+        const isSkipped = shuffleSkipPredicate<ISong>(
+          get().songlist.contextQueue.sourceId,
+          get().settings.shuffle.skipInPlaylists,
+        );
         set((state) => {
-          applyShuffleOn(state.songlist, state.playerState.loopState);
+          applyShuffleOn(
+            state.songlist,
+            state.playerState.loopState,
+            isSkipped,
+          );
         });
       }
     },

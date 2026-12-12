@@ -1,8 +1,9 @@
 import AonsokuKit
 import AppKit
 
-/// The menu bar: the app, File, Edit, View, Playback, Library, Window and
-/// Help menus with their shortcuts. The app's own items are titled through
+/// The menu bar: the app, File, Edit, View, Playback, Window and Help
+/// menus with their shortcuts. iPadOS (`AppCommandsState`) and the
+/// Electron app (`electron/main/core/menu.ts`) lay out the same menus. The app's own items are titled through
 /// the Localizer and retitled when the language changes; the system's items
 /// keep the system's titles. AppKit asks `validateMenuItem(_:)` as a menu
 /// opens and before a key equivalent acts, so titles, check marks and
@@ -18,7 +19,7 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private weak var librarySyncCancel: NSMenuItem?
     private weak var sleepTimerCancel: NSMenuItem?
     private weak var sleepTimerCancelSeparator: NSMenuItem?
-    private weak var libraryMenu: NSMenu?
+    private weak var fileMenu: NSMenu?
     private weak var sleepTimerMenu: NSMenu?
 
     init(context: AppContext, presentation: NowPlayingState, delegate: MacAppDelegate) {
@@ -32,7 +33,6 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menuBar.addItem(submenuItem(editMenu()))
         menuBar.addItem(submenuItem(viewMenu()))
         menuBar.addItem(submenuItem(playbackMenu()))
-        menuBar.addItem(submenuItem(libraryMenuBuilt()))
         let window = windowMenu()
         menuBar.addItem(submenuItem(window))
         let help = helpMenu()
@@ -75,7 +75,14 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     private func fileMenu() -> NSMenu {
         let menu = NSMenu(title: MacSystemMenuText.text("File"))
+        menu.delegate = self
         menu.addItem(item("native.mac.menu.newPlaylist", #selector(newPlaylist), key: "n"))
+        menu.addItem(.separator())
+        menu.addItem(item("settings.storage.sync.syncNow", #selector(syncNow)))
+        let cancel = item("settings.storage.sync.cancel", #selector(cancelSync))
+        menu.addItem(cancel)
+        librarySyncCancel = cancel
+        fileMenu = menu
         menu.addItem(.separator())
         menu.addItem(systemItem("Close", #selector(NSWindow.performClose(_:)), key: "w", target: nil))
         return menu
@@ -95,23 +102,24 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         ))
         menu.addItem(systemItem("Delete", #selector(NSText.delete(_:)), target: nil))
         menu.addItem(systemItem("Select All", #selector(NSText.selectAll(_:)), key: "a", target: nil))
-        menu.addItem(.separator())
-        menu.addItem(item("sidebar.search", #selector(focusSearch), key: "f"))
         return menu
     }
 
     private func viewMenu() -> NSMenu {
         let menu = NSMenu(title: MacSystemMenuText.text("View"))
+        menu.addItem(item("sidebar.home", #selector(showHome), key: "1"))
+        menu.addItem(item("sidebar.library", #selector(showLibrary), key: "2"))
+        menu.addItem(item("sidebar.search", #selector(focusSearch), key: "f"))
+        menu.addItem(.separator())
+        menu.addItem(item("navigation.back", #selector(goBack), key: "["))
+        menu.addItem(item("native.mac.navigation.forward", #selector(goForward), key: "]"))
+        menu.addItem(.separator())
         menu.addItem(item(
             "native.mac.player.showNowPlaying", #selector(toggleNowPlaying),
             key: "i", modifiers: [.command, .control]
         ))
         menu.addItem(item("fullscreen.lyrics", #selector(toggleLyrics), key: "l", modifiers: [.command, .option]))
         menu.addItem(item("fullscreen.queue", #selector(toggleQueue), key: "u", modifiers: [.command, .option]))
-        menu.addItem(item("native.mac.menu.goToCurrentSong", #selector(goToCurrentSong), key: "l"))
-        menu.addItem(.separator())
-        menu.addItem(item("navigation.back", #selector(goBack), key: "["))
-        menu.addItem(item("native.mac.navigation.forward", #selector(goForward), key: "]"))
         menu.addItem(.separator())
         let fullScreen = NSMenuItem(
             title: MacSystemMenuText.appKitText("Enter Full Screen"),
@@ -140,7 +148,7 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menu.addItem(item("native.mac.menu.increaseVolume", #selector(volumeUp), key: MacKey.up))
         menu.addItem(item("native.mac.menu.decreaseVolume", #selector(volumeDown), key: MacKey.down))
         menu.addItem(.separator())
-        menu.addItem(item("shortcuts.playback.shuffle", #selector(toggleShuffle)))
+        menu.addItem(item("shortcuts.playback.shuffle", #selector(toggleShuffle), key: "s"))
         let repeatMenu = NSMenu(title: "")
         for (key, mode) in [
             ("native.mac.menu.repeatOff", AudioRepeatMode.off),
@@ -154,7 +162,13 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let repeatItem = item("shortcuts.playback.repeat", #selector(submenuEnablement(_:)))
         repeatItem.submenu = repeatMenu
         menu.addItem(repeatItem)
+        // Command-R steps through the modes, as on the web and the iPad.
+        let cycleRepeat = item("shortcuts.playback.repeat", #selector(cycleRepeat), key: "r")
+        cycleRepeat.isHidden = true
+        cycleRepeat.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(cycleRepeat)
         menu.addItem(.separator())
+        menu.addItem(item("native.mac.menu.goToCurrentSong", #selector(goToCurrentSong), key: "l"))
         menu.addItem(item("options.like", #selector(toggleLike)))
         let sleepMenu = NSMenu(title: "")
         sleepMenu.delegate = self
@@ -178,29 +192,17 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return menu
     }
 
-    private func libraryMenuBuilt() -> NSMenu {
-        let menu = NSMenu(title: "")
-        menu.delegate = self
-        localizedMenus.append((menu, "sidebar.library"))
-        menu.addItem(item("settings.storage.sync.syncNow", #selector(syncNow), key: "r"))
-        let cancel = item("settings.storage.sync.cancel", #selector(cancelSync))
-        menu.addItem(cancel)
-        librarySyncCancel = cancel
-        libraryMenu = menu
-        return menu
-    }
-
     private func windowMenu() -> NSMenu {
         let menu = NSMenu(title: MacSystemMenuText.text("Window"))
         menu.addItem(systemItem("Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m", target: nil))
         menu.addItem(systemItem("Zoom", #selector(NSWindow.performZoom(_:)), target: nil))
         menu.addItem(.separator())
-        // The main window's item: the window list leaves every window out,
-        // and About and Native Player Debug… have theirs in the Aonsoku and
-        // Help menus.
+        // The main window's item and the debug window's: the window list
+        // leaves every window out, and About has its item in the Aonsoku menu.
         let main = NSMenuItem(title: AppInfo.name, action: #selector(showMainWindow), keyEquivalent: "")
         main.target = self
         menu.addItem(main)
+        menu.addItem(item("native.mac.menu.debug", #selector(showDebug)))
         menu.addItem(.separator())
         menu.addItem(systemItem("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: nil))
         return menu
@@ -209,8 +211,6 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private func helpMenu() -> NSMenu {
         let menu = NSMenu(title: MacSystemMenuText.text("Help"))
         menu.addItem(item("native.mac.menu.website", #selector(openWebsite)))
-        menu.addItem(.separator())
-        menu.addItem(item("native.mac.menu.debug", #selector(showDebug)))
         return menu
     }
 
@@ -285,7 +285,7 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             let hasMedia = player.hasMedia
             let isRadio = player.isRadio
             switch action {
-            case #selector(newPlaylist), #selector(focusSearch):
+            case #selector(newPlaylist), #selector(focusSearch), #selector(showHome), #selector(showLibrary):
                 return app.session.isSignedIn
             case #selector(toggleNowPlaying):
                 let isPresented = router.isNowPlayingPresented
@@ -308,6 +308,8 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 return hasMedia
             case #selector(seekForward), #selector(seekBackward):
                 return hasMedia && !isRadio && player.clock.duration > 0
+            case #selector(cycleRepeat):
+                return hasMedia && !isRadio
             case #selector(toggleShuffle):
                 menuItem.state = player.isShuffleActive ? .on : .off
                 return hasMedia && !isRadio
@@ -335,13 +337,13 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
     }
 
-    /// Shows Cancel in the Library menu while a sync runs, and Cancel Timer
+    /// Shows Cancel in the File menu while a sync runs, and Cancel Timer
     /// while the sleep timer runs.
     func menuNeedsUpdate(_ menu: NSMenu) {
         let player = context.player
         let sync = context.sync
         peek {
-            if menu === libraryMenu {
+            if menu === fileMenu {
                 librarySyncCancel?.isHidden = !sync.isSyncing
             } else if menu === sleepTimerMenu {
                 let isActive = player.sleepTimer.isActive
@@ -364,12 +366,24 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         context.router.present(.createPlaylist(songs: []))
     }
 
+    // MARK: View
+
+    @objc private func showHome() {
+        delegate?.showMainWindow()
+        context.router.select(section: .home)
+    }
+
+    /// Library is the first library row the sidebar shows.
+    @objc private func showLibrary() {
+        delegate?.showMainWindow()
+        let content = context.settings.settings.content
+        context.router.select(section: content.visibleLibraryCategories.first?.section ?? .home)
+    }
+
     @objc private func focusSearch() {
         delegate?.showMainWindow()
         context.router.focusSearch()
     }
-
-    // MARK: View
 
     @objc private func toggleNowPlaying() {
         let router = context.router
@@ -427,6 +441,7 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func toggleShuffle() { context.player.toggleShuffle() }
+    @objc private func cycleRepeat() { context.player.cycleRepeat() }
 
     @objc private func setRepeatMode(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? AudioRepeatMode else { return }
@@ -456,7 +471,7 @@ final class MacMainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     @objc private func cancelSleepTimer() { context.player.cancelSleepTimer() }
 
-    // MARK: Library
+    // MARK: Sync
 
     @objc private func syncNow() { context.sync.syncNow() }
     @objc private func cancelSync() { context.sync.cancel() }

@@ -1,4 +1,9 @@
-import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
+import type {
+  DragEndEvent,
+  DragStartEvent,
+  DropAnimation,
+  Modifier,
+} from "@dnd-kit/core";
 import { closestCenter, DndContext, DragOverlay } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -35,6 +40,7 @@ import { useHaptic } from "@/app/hooks/use-haptic";
 import { useIsMobile } from "@/app/hooks/use-mobile";
 import { useScrollEndListener } from "@/app/hooks/use-scroll-end-listener";
 import { cn } from "@/lib/utils";
+import { queueRowID } from "@/store/player/queue-rows";
 import {
   useContextQueue,
   useHasQueueSongs,
@@ -105,6 +111,16 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
   const userQueueSongs = isRemoteQueue
     ? remoteProjection.userQueueSongs
     : localUserQueue.userQueueSongs;
+  const localInUserQueue = usePlayerStore(
+    (state) => state.songlist.isInUserQueue,
+  );
+  const hiddenUserCount = (
+    isRemoteQueue
+      ? remoteProjection.snapshot?.inUserQueue
+      : localInUserQueue
+  )
+    ? 1
+    : 0;
   const clearUserQueue = localUserQueue.clearUserQueue;
   const { t } = useTranslation();
   const playHistory = usePlayHistory();
@@ -145,6 +161,7 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
 
   return (
     <UnifiedQueueView
+      hiddenUserCount={hiddenUserCount}
       playHistory={filteredHistory}
       userQueueSongs={userQueueSongs}
       upcomingContext={upcomingContext}
@@ -172,6 +189,7 @@ export const FullscreenSongQueue = memo(function FullscreenSongQueue({
 });
 
 function UnifiedQueueView({
+  hiddenUserCount,
   playHistory,
   userQueueSongs,
   upcomingContext,
@@ -195,6 +213,7 @@ function UnifiedQueueView({
   isMobile,
   snapHaptic,
 }: {
+  hiddenUserCount: number;
   playHistory: ISong[];
   userQueueSongs: ISong[];
   upcomingContext: ISong[];
@@ -219,8 +238,13 @@ function UnifiedQueueView({
   snapHaptic?: () => void;
 }) {
   const { t } = useTranslation();
-  const { playFromQueue, playFromUserQueue, setNextOnQueue, reorderQueue } =
-    usePlayerActions();
+  const {
+    playFromQueue,
+    playFromUserQueue,
+    playNextSong,
+    setNextOnQueue,
+    reorderQueue,
+  } = usePlayerActions();
   const loopState = usePlayerLoop();
   const isShuffleActive = usePlayerShuffle();
   const remoteProjection = useRemotePlaybackProjection();
@@ -235,10 +259,17 @@ function UnifiedQueueView({
   const playHistorySong = useCallback(
     (song: ISong) => {
       setNextOnQueue([song]);
-      const index = usePlayerStore.getState().songlist.isInUserQueue ? 1 : 0;
-      playFromUserQueue(index);
+      // A remote device queues the song next; move on to it.
+      if (isRemoteQueue) playNextSong();
+      else playFromUserQueue(hiddenUserCount);
     },
-    [setNextOnQueue, playFromUserQueue],
+    [
+      setNextOnQueue,
+      playFromUserQueue,
+      playNextSong,
+      hiddenUserCount,
+      isRemoteQueue,
+    ],
   );
 
   const queueItemProps = {
@@ -255,7 +286,6 @@ function UnifiedQueueView({
   const stopScrollRef = useRef<(() => void) | null>(null);
   // Where the queue last rested: a scroll returns there or moves on.
   const restOffsetRef = useRef<number | null>(null);
-  const [dragOverlayBg, setDragOverlayBg] = useState<string>("");
   const playerPull = usePlayerPull();
   const playerPullRef = useRef(playerPull);
   playerPullRef.current = playerPull;
@@ -276,14 +306,19 @@ function UnifiedQueueView({
   const userSortableItems = useMemo(
     () =>
       userQueueSongs
-        .filter((song) => song.id !== currentSong?.id)
-        .map((song) => song.id),
-    [userQueueSongs, currentSong],
+        .slice(hiddenUserCount)
+        .map((song, index) =>
+          queueRowID("user", index + hiddenUserCount, song.id),
+        ),
+    [userQueueSongs, hiddenUserCount],
   );
 
   const upcomingSortableItems = useMemo(
-    () => upcomingContext.map((song) => song.id),
-    [upcomingContext],
+    () =>
+      upcomingContext.map((song, index) =>
+        queueRowID("context", contextIndex + 1 + index, song.id),
+      ),
+    [upcomingContext, contextIndex],
   );
 
   /** Stops a scroll the queue is making itself. */
@@ -431,23 +466,24 @@ function UnifiedQueueView({
   const userQueueStart = contextPlayedCount;
 
   function handleUserDragStart(event: DragStartEvent) {
-    const song = userQueueSongs.find((s) => s.id === event.active.id);
+    const song =
+      userQueueSongs[
+        userSortableItems.indexOf(String(event.active.id)) + hiddenUserCount
+      ];
     setActiveItem(song ?? null);
-    const el = scrollContainerRef.current;
-    if (el) {
-      const beforeBg = getComputedStyle(el, "::before").backgroundColor;
-      setDragOverlayBg(beforeBg !== "transparent" ? beforeBg : "");
-    }
+    snapHaptic?.();
   }
 
   function handleUserDragEnd(event: DragEndEvent) {
     setActiveItem(null);
-    setDragOverlayBg("");
+    snapHaptic?.();
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromLocal = userQueueSongs.findIndex((s) => s.id === active.id);
-    const toLocal = userQueueSongs.findIndex((s) => s.id === over.id);
-    if (fromLocal === -1 || toLocal === -1) return;
+    const fromLocal =
+      userSortableItems.indexOf(String(active.id)) + hiddenUserCount;
+    const toLocal =
+      userSortableItems.indexOf(String(over.id)) + hiddenUserCount;
+    if (fromLocal < hiddenUserCount || toLocal < hiddenUserCount) return;
     const fromGlobal = userQueueStart + fromLocal;
     const toGlobal = userQueueStart + toLocal;
     if (!isRemoteQueue) {
@@ -456,28 +492,29 @@ function UnifiedQueueView({
   }
 
   function handleUpcomingDragStart(event: DragStartEvent) {
-    const song = upcomingContext.find((s) => s.id === event.active.id);
+    const song =
+      upcomingContext[upcomingSortableItems.indexOf(String(event.active.id))];
     setActiveItem(song ?? null);
-    const el = scrollContainerRef.current;
-    if (el) {
-      const beforeBg = getComputedStyle(el, "::before").backgroundColor;
-      setDragOverlayBg(beforeBg !== "transparent" ? beforeBg : "");
-    }
+    snapHaptic?.();
   }
 
   function handleUpcomingDragEnd(event: DragEndEvent) {
     setActiveItem(null);
-    setDragOverlayBg("");
+    snapHaptic?.();
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromLocal = upcomingContext.findIndex((s) => s.id === active.id);
-    const toLocal = upcomingContext.findIndex((s) => s.id === over.id);
+    const fromLocal = upcomingSortableItems.indexOf(String(active.id));
+    const toLocal = upcomingSortableItems.indexOf(String(over.id));
     if (fromLocal === -1 || toLocal === -1) return;
     const fromGlobal = contextPlayedCount + userQueueSongs.length + fromLocal;
     const toGlobal = contextPlayedCount + userQueueSongs.length + toLocal;
     if (!isRemoteQueue) {
       reorderQueue(fromGlobal, toGlobal);
     }
+  }
+
+  function handleDragCancel() {
+    setActiveItem(null);
   }
 
   const playUserQueueSong = useCallback(
@@ -503,11 +540,12 @@ function UnifiedQueueView({
   const isRepeatOne = effectiveLoopState === LoopState.One;
   const isRepeatAll = effectiveLoopState === LoopState.All;
   const hasNoUpcoming =
-    upcomingContext.length === 0 && userQueueSongs.length === 0;
+    upcomingContext.length === 0 && userQueueSongs.length <= hiddenUserCount;
 
   if (useVirtualization) {
     return (
       <VirtualizedQueueView
+        hiddenUserCount={hiddenUserCount}
         playHistory={playHistory}
         userQueueSongs={userQueueSongs}
         upcomingContext={upcomingContext}
@@ -531,11 +569,11 @@ function UnifiedQueueView({
         userSortableItems={userSortableItems}
         upcomingSortableItems={upcomingSortableItems}
         activeItem={activeItem}
-        dragOverlayBg={dragOverlayBg}
         onUserDragStart={handleUserDragStart}
         onUserDragEnd={handleUserDragEnd}
         onUpcomingDragStart={handleUpcomingDragStart}
         onUpcomingDragEnd={handleUpcomingDragEnd}
+        onDragCancel={handleDragCancel}
         playHistorySong={playHistorySong}
         playFromQueue={playFromQueue}
         playFromUserQueue={playUserQueueSong}
@@ -628,15 +666,16 @@ function UnifiedQueueView({
         {userQueueSongs.length > 0 && (
           <PageContent>
             <UserQueueSection
+              hiddenUserCount={hiddenUserCount}
               userQueueSongs={userQueueSongs}
               userSortableItems={userSortableItems}
               currentSong={currentSong}
               sensors={sensors}
               onDragStart={handleUserDragStart}
               onDragEnd={handleUserDragEnd}
+              onDragCancel={handleDragCancel}
               clearUserQueue={clearUserQueue}
               activeItem={activeItem}
-              dragOverlayBg={dragOverlayBg}
               onPlaySong={playUserQueueSong}
               t={t}
               sticky
@@ -684,8 +723,10 @@ function UnifiedQueueView({
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis]}
               onDragStart={handleUpcomingDragStart}
               onDragEnd={handleUpcomingDragEnd}
+              onDragCancel={handleDragCancel}
             >
               <SortableContext
                 items={upcomingSortableItems}
@@ -696,8 +737,9 @@ function UnifiedQueueView({
                     const contextIdx = contextIndex + 1 + idx;
                     return (
                       <SortableQueueItem
-                        key={song.id}
-                        id={song.id}
+                        key={queueRowID("context", contextIdx, song.id)}
+                        id={queueRowID("context", contextIdx, song.id)}
+                        queueIndex={contextIdx}
                         song={song}
                         isActive={false}
                         onPlay={() => playFromQueue(contextSongs, contextIdx)}
@@ -707,24 +749,11 @@ function UnifiedQueueView({
                     );
                   })}
               </SortableContext>
-              {createPortal(
-                <DragOverlay>
-                  {activeItem && (
-                    <div
-                      className="rounded-md shadow-lg"
-                      style={{ background: dragOverlayBg || undefined }}
-                    >
-                      <QueueItemRow
-                        song={activeItem}
-                        isActive={currentSong?.id === activeItem.id}
-                        onPlay={() => {}}
-                        {...queueItemProps}
-                      />
-                    </div>
-                  )}
-                </DragOverlay>,
-                document.body,
-              )}
+              <QueueDragOverlay
+                activeItem={activeItem}
+                currentSong={currentSong}
+                queueItemProps={queueItemProps}
+              />
             </DndContext>
 
             {(isRepeatOne || isRepeatAll) && !hideRepeatIndicator && (
@@ -748,6 +777,7 @@ function UnifiedQueueView({
 }
 
 function VirtualizedQueueView({
+  hiddenUserCount,
   playHistory,
   userQueueSongs,
   upcomingContext,
@@ -771,11 +801,11 @@ function VirtualizedQueueView({
   userSortableItems,
   upcomingSortableItems,
   activeItem,
-  dragOverlayBg,
   onUserDragStart,
   onUserDragEnd,
   onUpcomingDragStart,
   onUpcomingDragEnd,
+  onDragCancel,
   playHistorySong,
   playFromQueue,
   playFromUserQueue,
@@ -786,6 +816,7 @@ function VirtualizedQueueView({
   queueItemProps,
   snapHaptic,
 }: {
+  hiddenUserCount: number;
   playHistory: ISong[];
   userQueueSongs: ISong[];
   upcomingContext: ISong[];
@@ -809,11 +840,11 @@ function VirtualizedQueueView({
   userSortableItems: string[];
   upcomingSortableItems: string[];
   activeItem: ISong | null;
-  dragOverlayBg: string;
   onUserDragStart: (e: DragStartEvent) => void;
   onUserDragEnd: (e: DragEndEvent) => void;
   onUpcomingDragStart: (e: DragStartEvent) => void;
   onUpcomingDragEnd: (e: DragEndEvent) => void;
+  onDragCancel: () => void;
   playHistorySong: (song: ISong) => void;
   playFromQueue: (songs: ISong[], index: number) => void;
   playFromUserQueue: (index: number) => void;
@@ -870,16 +901,12 @@ function VirtualizedQueueView({
       items.push({ type: "modeButtons" });
     }
 
-    const filteredUserQueueSongs = userQueueSongs.filter(
-      (song) => song.id !== currentSong?.id,
-    );
+    const filteredUserQueueSongs = userQueueSongs.slice(hiddenUserCount);
 
     if (filteredUserQueueSongs.length > 0) {
       items.push({ type: "queueHeader" });
-      for (const song of filteredUserQueueSongs) {
-        const userQueueIndex = userQueueSongs.findIndex(
-          (s) => s.id === song.id,
-        );
+      for (const [offset, song] of filteredUserQueueSongs.entries()) {
+        const userQueueIndex = offset + hiddenUserCount;
         items.push({
           type: "userQueueSong",
           song,
@@ -929,6 +956,7 @@ function VirtualizedQueueView({
 
     return items;
   }, [
+    hiddenUserCount,
     hideHistory,
     hideCurrentSong,
     hideModeButtons,
@@ -936,7 +964,6 @@ function VirtualizedQueueView({
     playHistory,
     userQueueSongs,
     upcomingContext,
-    currentSong,
     contextIndex,
     hasNoUpcoming,
     isRepeatOne,
@@ -948,6 +975,14 @@ function VirtualizedQueueView({
   const virtualizer = useVirtualizer({
     count: virtualItems.length,
     getScrollElement,
+    getItemKey: (index) => {
+      const item = virtualItems[index];
+      if (item?.type === "userQueueSong")
+        return queueRowID("user", item.userQueueIndex, item.song.id);
+      if (item?.type === "upcomingSong")
+        return queueRowID("context", item.contextIdx, item.song.id);
+      return item?.type === "history" ? item.key : `${item?.type}:${index}`;
+    },
     estimateSize: (index) => {
       const item = virtualItems[index];
       if (!item) return 64;
@@ -1039,8 +1074,10 @@ function VirtualizedQueueView({
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
+        modifiers={[restrictToVerticalAxis]}
         onDragStart={onUserDragStart}
         onDragEnd={onUserDragEnd}
+        onDragCancel={onDragCancel}
       >
         <SortableContext
           items={userSortableItems}
@@ -1049,8 +1086,10 @@ function VirtualizedQueueView({
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
+            modifiers={[restrictToVerticalAxis]}
             onDragStart={onUpcomingDragStart}
             onDragEnd={onUpcomingDragEnd}
+            onDragCancel={onDragCancel}
           >
             <SortableContext
               items={upcomingSortableItems}
@@ -1140,9 +1179,14 @@ function VirtualizedQueueView({
 
                         {item.type === "userQueueSong" && (
                           <SortableQueueItem
-                            id={item.song.id}
+                            id={queueRowID(
+                              "user",
+                              item.userQueueIndex,
+                              item.song.id,
+                            )}
+                            queueIndex={item.userQueueIndex}
                             song={item.song}
-                            isActive={currentSong?.id === item.song.id}
+                            isActive={false}
                             onPlay={() =>
                               playFromUserQueue(item.userQueueIndex)
                             }
@@ -1184,7 +1228,12 @@ function VirtualizedQueueView({
 
                         {item.type === "upcomingSong" && (
                           <SortableQueueItem
-                            id={item.song.id}
+                            id={queueRowID(
+                              "context",
+                              item.contextIdx,
+                              item.song.id,
+                            )}
+                            queueIndex={item.contextIdx}
                             song={item.song}
                             isActive={false}
                             onPlay={() =>
@@ -1210,24 +1259,11 @@ function VirtualizedQueueView({
           </DndContext>
         </SortableContext>
       </DndContext>
-      {createPortal(
-        <DragOverlay>
-          {activeItem && (
-            <div
-              className="rounded-md shadow-lg"
-              style={{ background: dragOverlayBg || undefined }}
-            >
-              <QueueItemRow
-                song={activeItem}
-                isActive={currentSong?.id === activeItem.id}
-                onPlay={() => {}}
-                {...queueItemProps}
-              />
-            </div>
-          )}
-        </DragOverlay>,
-        document.body,
-      )}
+      <QueueDragOverlay
+        activeItem={activeItem}
+        currentSong={currentSong}
+        queueItemProps={queueItemProps}
+      />
     </>
   );
 }
@@ -1250,29 +1286,31 @@ function RepeatIndicator({
 }
 
 function UserQueueSection({
+  hiddenUserCount,
   userQueueSongs,
   userSortableItems,
   currentSong,
   sensors,
   onDragStart,
   onDragEnd,
+  onDragCancel,
   clearUserQueue,
   activeItem,
-  dragOverlayBg,
   onPlaySong,
   t,
   sticky = false,
   queueItemProps,
 }: {
+  hiddenUserCount: number;
   userQueueSongs: ISong[];
   userSortableItems: string[];
   currentSong: ISong | null;
   sensors: ReturnType<typeof useQueueDndSensors>;
   onDragStart: (e: DragStartEvent) => void;
   onDragEnd: (e: DragEndEvent) => void;
+  onDragCancel: () => void;
   clearUserQueue: () => void;
   activeItem: ISong | null;
-  dragOverlayBg: string;
   onPlaySong: (userQueueIndex: number) => void;
   t: (key: string) => string;
   sticky?: boolean;
@@ -1283,9 +1321,7 @@ function UserQueueSection({
     isMobile: boolean;
   };
 }) {
-  const filteredUserQueueSongs = userQueueSongs.filter(
-    (song) => song.id !== currentSong?.id,
-  );
+  const filteredUserQueueSongs = userQueueSongs.slice(hiddenUserCount);
 
   if (filteredUserQueueSongs.length === 0) return null;
 
@@ -1293,8 +1329,10 @@ function UserQueueSection({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
+      modifiers={[restrictToVerticalAxis]}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onDragCancel={onDragCancel}
     >
       <SortableContext
         items={userSortableItems}
@@ -1319,17 +1357,15 @@ function UserQueueSection({
               {t("generic.clear")}
             </Button>
           </div>
-          {filteredUserQueueSongs.map((song) => {
-            const userQueueIndex = userQueueSongs.findIndex(
-              (s) => s.id === song.id,
-            );
-            const isCurrent = currentSong?.id === song.id;
+          {filteredUserQueueSongs.map((song, offset) => {
+            const userQueueIndex = offset + hiddenUserCount;
             return (
               <SortableQueueItem
-                key={song.id}
-                id={song.id}
+                key={queueRowID("user", userQueueIndex, song.id)}
+                id={queueRowID("user", userQueueIndex, song.id)}
+                queueIndex={userQueueIndex}
                 song={song}
-                isActive={isCurrent}
+                isActive={false}
                 onPlay={() => onPlaySong(userQueueIndex)}
                 tier="user"
                 {...queueItemProps}
@@ -1338,24 +1374,53 @@ function UserQueueSection({
           })}
         </div>
       </SortableContext>
-      {createPortal(
-        <DragOverlay>
-          {activeItem && (
-            <div
-              className="rounded-md shadow-lg"
-              style={{ background: dragOverlayBg || undefined }}
-            >
-              <QueueItemRow
-                song={activeItem}
-                isActive={currentSong?.id === activeItem.id}
-                onPlay={() => {}}
-                {...queueItemProps}
-              />
-            </div>
-          )}
-        </DragOverlay>,
-        document.body,
-      )}
+      <QueueDragOverlay
+        activeItem={activeItem}
+        currentSong={currentSong}
+        queueItemProps={queueItemProps}
+      />
     </DndContext>
+  );
+}
+
+const restrictToVerticalAxis: Modifier = ({ transform }) => ({
+  ...transform,
+  x: 0,
+});
+
+const QUEUE_DROP_ANIMATION: DropAnimation = {
+  duration: 160,
+  easing: "cubic-bezier(0.2, 0, 0, 1)",
+};
+
+function QueueDragOverlay({
+  activeItem,
+  currentSong,
+  queueItemProps,
+}: {
+  activeItem: ISong | null;
+  currentSong: ISong | null;
+  queueItemProps: {
+    hideDownload: boolean;
+    hideDuration: boolean;
+    hideDropdownButton: boolean;
+    isMobile: boolean;
+  };
+}) {
+  return createPortal(
+    <DragOverlay dropAnimation={QUEUE_DROP_ANIMATION}>
+      {activeItem && (
+        <div className="rounded-md bg-foreground/12 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.28)] ring-1 ring-foreground/12">
+          <QueueItemRow
+            song={activeItem}
+            isActive={currentSong?.id === activeItem.id}
+            onPlay={() => {}}
+            isDragOverlay
+            {...queueItemProps}
+          />
+        </div>
+      )}
+    </DragOverlay>,
+    document.body,
   );
 }

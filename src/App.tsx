@@ -6,6 +6,7 @@ import { Linux } from "@/app/components/controls/linux";
 import { useNetworkStatusObserver } from "@/app/hooks/use-network-status";
 
 import { AndroidBackButtonObserver } from "@/app/observers/android-back-button-observer";
+import { AppMenuObserver } from "@/app/observers/app-menu-observer";
 import { CompanionRunObserver } from "@/app/observers/companion-run-observer";
 import { CompanionStationObserver } from "@/app/observers/companion-station-observer";
 import { CoordinationObserver } from "@/app/observers/coordination-observer";
@@ -17,6 +18,7 @@ import { MetadataSyncObserver } from "@/app/observers/metadata-sync-observer";
 import { MiniPlayerSyncObserver } from "@/app/observers/mini-player-sync-observer";
 import { NativeAuthObserver } from "@/app/observers/native-auth-observer";
 import { NativeRemoteCommandObserver } from "@/app/observers/native-remote-command-observer";
+import { NativeShuffleSkipObserver } from "@/app/observers/native-shuffle-skip-observer";
 import { NetworkMonitorObserver } from "@/app/observers/network-monitor";
 import { NowPlayingLikeObserver } from "@/app/observers/now-playing-like-observer";
 import { SmartDownloadObserver } from "@/app/observers/smart-download-observer";
@@ -72,6 +74,7 @@ function App() {
       <AndroidBackButtonObserver />
       <NativeAuthObserver />
       <NativeRemoteCommandObserver />
+      <NativeShuffleSkipObserver />
 
       <CoordinationObserver />
       <VolumeHUDObserver />
@@ -82,6 +85,7 @@ function App() {
       <SmartDownloadObserver />
       <CompanionRunObserver />
       <CompanionStationObserver />
+      <AppMenuObserver />
       <DeferredSettingsDialog />
       <RouterProvider router={router} />
       <ToastContainer />

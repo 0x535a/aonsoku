@@ -117,6 +117,7 @@ export function InternalMiniPlayerProvider({ children }: PropsWithChildren) {
         toggleLoop: () => toggleLoop(),
         seek: (time) => {
           setProgress(time, true);
+          // The store only records a Web seek; the element has to move too.
           if (
             !remoteProjection.active &&
             !getNativeQueueController() &&

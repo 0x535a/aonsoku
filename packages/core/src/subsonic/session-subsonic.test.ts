@@ -38,6 +38,7 @@ import { SESSION_STORAGE_KEY } from "../session/session-scope.ts";
 import { authParams, SUBSONIC_SALT, signingSecret } from "./auth.ts";
 import { SubsonicError } from "./models.ts";
 import { SubsonicRpcs } from "./rpcs.ts";
+import { SUBSONIC_CLIENT_NAME } from "./shared.ts";
 import { SubsonicService } from "./subsonic-service.ts";
 
 const primary = "https://primary.test/music";
@@ -556,7 +557,7 @@ describe("Subsonic authentication and contract", () => {
     expect(authParams(login.username, token, "token")).toEqual({
       u: login.username,
       v: "1.16.0",
-      c: "Aonsoku",
+      c: SUBSONIC_CLIENT_NAME,
       f: "json",
       t: token,
       s: SUBSONIC_SALT,

@@ -2,6 +2,7 @@ import { Table } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { OptionsButtons } from "@/app/components/options/buttons";
+import { SkipInShuffleItem } from "@/app/components/options/skip-in-shuffle-item";
 
 import {
   ContextMenuItem,
@@ -92,9 +93,12 @@ export function SelectedSongsMenuOptions({ table }: SelectedSongsProps) {
   }
 
   function handleRemoveSongsFromPlaylist() {
-    const songIndexes = rows.map((row) => row.index.toString());
+    const entries = rows.map((row) => ({
+      index: row.index,
+      songId: row.original.id,
+    }));
 
-    reset(() => songOptions.removeSongFromPlaylist(songIndexes));
+    reset(() => songOptions.removeSongFromPlaylist(entries));
   }
 
   function handleSongInfoOption() {
@@ -128,7 +132,7 @@ export function SelectedSongsMenuOptions({ table }: SelectedSongsProps) {
           addToPlaylistFn={handleAddToPlaylist}
         />
       </OptionsButtons.AddToPlaylistOption>
-      {songOptions.isOnPlaylistPage && (
+      {songOptions.canRemoveFromPlaylist && (
         <OptionsButtons.RemoveFromPlaylist
           variant="context"
           onClick={(e) => {
@@ -195,6 +199,12 @@ export function SelectedSongsMenuOptions({ table }: SelectedSongsProps) {
           )}
         </>
       )}
+      <ContextMenuSeparator />
+      <SkipInShuffleItem
+        variant="context"
+        songs={songs}
+        onToggled={() => table.resetRowSelection()}
+      />
       {rows.length > 1 && (
         <>
           <ContextMenuSeparator />

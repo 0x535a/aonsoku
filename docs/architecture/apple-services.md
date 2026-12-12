@@ -160,7 +160,9 @@ Long-lived native services of the iOS/macOS apps: networking, Tailscale, AudioSe
   each new request; existing transfers are not restarted by a setting change.
   The core's AVPlayer executor (`PlatformCoreAudioPlayer`) owns song
   buffering, preloading of the next item, the end-of-stream tail rule
-  (`QueueEndOfStreamPolicy`) and stream recovery; it uses a usable cached or
+  (`QueueEndOfStreamPolicy`) and stream recovery (it reports the end of a
+  load once, and a seek re-arms that, since repeat-one seeks the same load
+  back to the start); it uses a usable cached or
   downloaded file from `NativeSourceResolver` for a song when one exists and
   asks `AudioService` to reject a cached file that fails to play. Cache
   resolution skips empty files and files rejected by playback. Downloads reject
@@ -187,6 +189,16 @@ Long-lived native services of the iOS/macOS apps: networking, Tailscale, AudioSe
   User avatars load through `ArtworkProvider`: decoded memory first, then a
   sufficiently sized, decodable file in the shared image cache, then an
   authenticated avatar download. Existing files with unknown sizes are reusable.
+- `PlaylistsStore` reloads its list after every edit and after each library
+  sync (`AppModel.librarySyncCompleted`). Song removals carry the song ID seen
+  at each position (`PlaylistEntry`); the store reads the playlist from the
+  server first (`Library.refreshPlaylist`) and, if a position holds another
+  song, removes nothing, reloads and throws `PlaylistChangedError`
+  (`playlist.form.changed`). A created playlist whose description or
+  visibility fails to save throws `PlaylistSettingsNotSavedError`. Edits to a
+  downloaded playlist go to `DownloadsStore.playlistEdited` (marker song list,
+  added songs downloaded, removed songs released unless another download
+  keeps them) and a deletion to `playlistDeleted`.
 - `AppModel` persists an iOS library-owner identity (primary server URL plus
   username). Sign-out resets observable account stores while retaining
   same-account offline data; activating a different account first clears
@@ -236,6 +248,26 @@ Long-lived native services of the iOS/macOS apps: networking, Tailscale, AudioSe
   stores). `SongArtwork`, the player palette, queued songs (`QueueSong`),
   CarPlay (through an `AlbumTrackCoverSnapshot`), the Now Playing widget and
   cover pre-caching use it; items already queued keep their baked cover id.
+- "Skip when shuffling" marks (`ShuffleExclusionStore`,
+  `Stores/ShuffleExclusionStore.swift`) mirror the core's
+  `watchShuffleExclusions` the same way (started in `activate()`, reset with
+  the account stores; `set(_:ids:enabled:)` writes several ids in one
+  `setShuffleExclusions` call, shows the change at once and rolls back with a
+  toast on failure). The device setting
+  `PlaybackSettings.shuffleSkipInPlaylists` (imported from the web
+  `settings.shuffle.skipInPlaylists`) is not synced. `AppModel` hands both to
+  the core with `PlayerStore.setCoreShuffleSkip` (`Queue.setShuffleSkip`)
+  after `player.start()` and on every change, because the core starts each
+  account's queue with nothing skipped; the core then drops marked songs at
+  each shuffle. Swift only picks the shuffled start song:
+  `NativeShuffleEngine.pickRandomStartIndex(isEligible:)` with `ShuffleSkip`,
+  whose `applies(to:)` mirrors the core's `shuffleSkipApplies` (albums never,
+  playlists with the setting, Favorites, artists, genres and no source
+  always), for local starts and for the index sent to a remote device. The
+  menu item is a check in `SongMenuItems`, `SongSelectionMenuItems`,
+  `AlbumMenuItems`, the UIKit `PlayerMenus` and the AppKit `MacSongMenu` and
+  queue selection menu; a song of a marked album shows it checked and
+  disabled, and Companion previews never get it.
 ## Companion Server
 
 - `CompanionStore` (`Companion/CompanionStore.swift`, `@Perceptible`,
@@ -337,7 +369,9 @@ Long-lived native services of the iOS/macOS apps: networking, Tailscale, AudioSe
     reporting a device that stops being default and vanishes within it as lost.
   - `OutputVolumeControlling` (`PlatformAudio.makeVolumeControl()`): iOS
     `SystemVolumeControl` drives the system volume through the hidden
-    `MPVolumeView` slider and reports a `playerGain` of 1. macOS
+    `MPVolumeView` slider and reports a `playerGain` of 1. `PlayerStore` reads
+    the initial iOS output volume when it subscribes to `AudioService` and
+    follows system volume events during both song and radio playback. macOS
     `AppVolumeControl` owns an app-level volume persisted as `audio.appVolume.v1`
     with `playerGain` equal to it. `AudioService` multiplies `playerGain` into
     `AVPlayer.volume` together with ReplayGain (`applyReplayGainScale`), so the

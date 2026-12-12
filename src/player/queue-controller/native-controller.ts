@@ -9,10 +9,16 @@ import type {
   NativeQueueSourceId,
 } from "@/native/audio/types";
 import {
+  shuffleSkipPredicate,
+  shuffleStartEligibility,
+} from "@/player/shuffle-skip";
+import {
   appendPlaybackQueueCycle,
   buildContextQueueSongs,
+  dropRemovedSourceSong,
   findSongTier,
   getCurrentSong,
+  getSourceQueueSongs,
   normalizeSourceId,
   rebuildContextQueueForLoopState,
   setLastOnUserQueue,
@@ -105,6 +111,13 @@ function nativeSourceIdToQueueSourceId(
   return { type: sourceId.type, id: sourceId.id } as QueueSourceId;
 }
 
+function isSameQueueSource(
+  a: QueueSourceId | null,
+  b: QueueSourceId | null,
+): boolean {
+  return a?.type === b?.type && a?.id === b?.id;
+}
+
 const TERMINAL_PLAYBACK_RESET_DELAY_MS = 1000;
 
 export class NativeQueueController implements QueueController {
@@ -134,6 +147,15 @@ export class NativeQueueController implements QueueController {
         repeatMode: loopStateToNative(playerState.loopState),
         sourceId: songlist.contextQueue.sourceId,
         sourceName: songlist.contextQueue.sourceName ?? undefined,
+      })
+      .then(() => {
+        // Without the order it came from, main would unshuffle nothing.
+        if (!songlist.isShuffleActive) return;
+        return this.#plugin.markAsShuffled({
+          originalSongs: getSourceQueueSongs<ISong, Radio>(songlist).map(
+            songToNativeQueueSong,
+          ),
+        });
       })
       .catch((err) => {
         logger.error("[NativeQueueController] queue sync failed", err);
@@ -183,6 +205,12 @@ export class NativeQueueController implements QueueController {
     this.#queueSynced = true;
     if (!songs || songs.length === 0) return;
 
+    const isSkipped = shuffle
+      ? shuffleSkipPredicate<ISong>(
+          normalizeSourceId(sourceId),
+          usePlayerStore.getState().settings.shuffle.skipInPlaylists,
+        )
+      : undefined;
     let targetIndex = index;
     if (shuffle && (targetIndex === null || targetIndex === undefined)) {
       const startHistory =
@@ -191,6 +219,8 @@ export class NativeQueueController implements QueueController {
         songs.length,
         startHistory,
         (i) => songs[i].id,
+        Math.random,
+        shuffleStartEligibility(songs, isSkipped),
       );
     } else if (targetIndex === null || targetIndex === undefined) {
       targetIndex = 0;
@@ -260,6 +290,8 @@ export class NativeQueueController implements QueueController {
         clampedIndex,
         loopState,
         true,
+        undefined,
+        isSkipped,
       );
 
       const updatedStartHistory = pushToHistory(
@@ -476,6 +508,12 @@ export class NativeQueueController implements QueueController {
       });
     });
 
+    const isSkipped = enabled
+      ? shuffleSkipPredicate<ISong>(
+          usePlayerStore.getState().songlist.contextQueue.sourceId,
+          usePlayerStore.getState().settings.shuffle.skipInPlaylists,
+        )
+      : undefined;
     usePlayerStore.setState((state) => {
       if (enabled) {
         const currentSong = getCurrentSong(state.songlist);
@@ -493,6 +531,8 @@ export class NativeQueueController implements QueueController {
           currentIndex >= 0 ? currentIndex : 0,
           state.playerState.loopState,
           true,
+          undefined,
+          isSkipped,
         );
         state.songlist.contextQueue.currentIndex = 0;
         state.songlist.sourceQueue.songs = [...sourceSongs];
@@ -530,9 +570,16 @@ export class NativeQueueController implements QueueController {
         });
       });
 
+    const { songlist, settings } = usePlayerStore.getState();
+    const isSkipped = songlist.isShuffleActive
+      ? shuffleSkipPredicate<ISong>(
+          songlist.contextQueue.sourceId,
+          settings.shuffle.skipInPlaylists,
+        )
+      : undefined;
     usePlayerStore.setState((s) => {
       s.playerState.loopState = state;
-      rebuildContextQueueForLoopState(s.songlist, state);
+      rebuildContextQueueForLoopState(s.songlist, state, undefined, isSkipped);
     });
     this.#updateContextQueueOnNative();
   }
@@ -744,6 +791,7 @@ export class NativeQueueController implements QueueController {
       const prevSongs = [...contextQueue.songs];
       const prevIndex = contextQueue.currentIndex;
       const prevOriginalSongs = [...state.songlist.originalContextSongs];
+      const prevSourceQueue = state.songlist.sourceQueue;
       const prevProgress = state.playerProgress.progress;
       const prevBufferedProgress = state.playerProgress.bufferedProgress;
 
@@ -752,6 +800,7 @@ export class NativeQueueController implements QueueController {
         s.songlist.contextQueue.currentIndex = newIndex;
         s.songlist.originalContextSongs =
           s.songlist.originalContextSongs.filter((s) => s.id !== id);
+        dropRemovedSourceSong(s.songlist, id);
         if (removedIndex === contextQueue.currentIndex && !isInUserQueue) {
           s.playerProgress.progress = 0;
           s.playerProgress.bufferedProgress = 0;
@@ -773,6 +822,7 @@ export class NativeQueueController implements QueueController {
             s.songlist.contextQueue.songs = prevSongs;
             s.songlist.contextQueue.currentIndex = prevIndex;
             s.songlist.originalContextSongs = prevOriginalSongs;
+            s.songlist.sourceQueue = prevSourceQueue;
             s.playerProgress.progress = prevProgress;
             s.playerProgress.bufferedProgress = prevBufferedProgress;
           });
@@ -993,22 +1043,37 @@ export class NativeQueueController implements QueueController {
 
         if (isRestoredColdStart) {
           s.playerState.mediaType = "song";
-          const sourceSongs = nativeState.originalContextSongs.length
+          const nativeSourceSongs = nativeState.originalContextSongs.length
             ? nativeState.originalContextSongs
             : nativeState.contextQueue.songs;
+          const sourceId = nativeSourceIdToQueueSourceId(
+            nativeState.contextQueue.sourceId,
+          );
+          // Main holds the playing queue, which repeat-all doubles and which
+          // starts at the chosen song; the selection it came from stays here
+          // while it still holds every queued song, so shuffle and repeat
+          // rebuild from it as on the Web.
+          const localSource = s.songlist.sourceQueue;
+          const localIds = new Set(localSource.songs.map((song) => song.id));
+          const sourceSongs: ISong[] =
+            localSource.songs.length > 0 &&
+            isSameQueueSource(localSource.sourceId, sourceId) &&
+            [...nativeSourceSongs, ...nativeState.contextQueue.songs].every(
+              (song) => localIds.has(song.id),
+            )
+              ? localSource.songs
+              : nativeSourceSongs.map(nativeQueueSongToISong);
           const contextSong =
             nativeState.contextQueue.songs[
               nativeState.contextQueue.currentIndex
             ];
           s.songlist.sourceQueue = {
-            songs: sourceSongs.map(nativeQueueSongToISong),
+            songs: sourceSongs,
             currentIndex: Math.max(
               0,
               sourceSongs.findIndex((song) => song.id === contextSong?.id),
             ),
-            sourceId: nativeSourceIdToQueueSourceId(
-              nativeState.contextQueue.sourceId,
-            ),
+            sourceId,
             sourceName: nativeState.contextQueue.sourceName,
           };
           s.songlist.contextQueue.sourceId = nativeSourceIdToQueueSourceId(
@@ -1231,6 +1296,17 @@ export class NativeQueueController implements QueueController {
       this.#nativeDrivenTransition = true;
       usePlayerStore.setState((state) => {
         state.songlist.contextQueue.currentIndex = event.currentIndex;
+        // The core queue appends the played order once more when it moves
+        // onto the last song with repeat-all; mirror it to stay in step.
+        if (
+          state.playerState.loopState === LoopState.All &&
+          !event.isInUserQueue &&
+          event.reason !== "previous" &&
+          state.songlist.contextQueue.songs.length > 1 &&
+          event.currentIndex >= state.songlist.contextQueue.songs.length - 1
+        ) {
+          appendPlaybackQueueCycle(state.songlist);
+        }
         state.playerProgress.progress = 0;
         state.playerProgress.bufferedProgress = 0;
 

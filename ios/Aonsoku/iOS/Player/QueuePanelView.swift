@@ -1,14 +1,12 @@
 import AonsokuKit
 import UIKit
-import UniformTypeIdentifiers
 
 /// What played and what plays next, like the web queue, in one native
 /// table: the listening history, then (compact) the playing song's row with
 /// the cover's place, then the upcoming songs under a pinned header with
 /// Shuffle and Repeat. Rows play on tap, move by dragging and leave with a
 /// swipe. Released near the playing song, the list settles on it.
-final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, UITableViewDragDelegate,
-    UITableViewDropDelegate {
+final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate {
     private enum Row: Equatable {
         case history(index: Int, song: Song)
         case current
@@ -57,7 +55,33 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
     private var sentFeedback = false
     private var settleLink: PlayerFrameLink!
     private var lastCurrentId: String?
-    private var rowsVisible = true
+    private var reorderState: ReorderState?
+    private var pendingRebuild = false
+    private lazy var reorderGesture: UILongPressGestureRecognizer = {
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleReorder(_:)))
+        gesture.minimumPressDuration = 0
+        gesture.allowableMovement = .greatestFiniteMagnitude
+        gesture.delegate = self
+        return gesture
+    }()
+    private var autoScrollLink: CADisplayLink?
+    private var lastAutoScrollTimestamp: CFTimeInterval = 0
+    struct RowsPresentation: Equatable {
+        var offset: CGFloat
+        var opacity: CGFloat
+    }
+
+    /// The compact page spring supplies the same presentation for existing
+    /// and newly created rows, without moving the table or its artwork slot.
+    var pageRowsPresentation: RowsPresentation? {
+        didSet {
+            if pageRowsPresentation != oldValue { updateRowPresentation() }
+        }
+    }
+
+    private var rowsPresentation: RowsPresentation {
+        pageRowsPresentation ?? RowsPresentation(offset: 0, opacity: !showsCurrentTrack || isActive ? 1 : 0)
+    }
 
     /// The compact layout shows the playing song's row; the wide one rests
     /// on a row above the upcoming songs.
@@ -66,6 +90,7 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
             guard showsCurrentTrack != oldValue else { return }
             fade.top = showsCurrentTrack ? 24 : 0
             fade.update(bounds: bounds)
+            updateRowPresentation()
             rebuild()
         }
     }
@@ -79,7 +104,7 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
             } else {
                 prepareForPresentation()
             }
-            updateRowVisibility(animated: true)
+            updateRowPresentation()
         }
     }
 
@@ -105,7 +130,10 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
         self.context = context
         self.fill = fill
         super.init(frame: .zero)
+        isOpaque = false
+        clipsToBounds = true
         tableView.backgroundColor = .clear
+        tableView.clipsToBounds = false
         tableView.separatorStyle = .none
         tableView.showsVerticalScrollIndicator = false
         tableView.contentInsetAdjustmentBehavior = .never
@@ -117,9 +145,8 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
         tableView.sectionFooterHeight = 0
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.dragDelegate = self
-        tableView.dropDelegate = self
-        tableView.dragInteractionEnabled = true
+        tableView.addGestureRecognizer(reorderGesture)
+        tableView.panGestureRecognizer.require(toFail: reorderGesture)
         if #available(iOS 26, *) {
             tableView.topEdgeEffect.isHidden = true
             tableView.bottomEdgeEffect.isHidden = true
@@ -145,7 +172,7 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
     override func layoutSubviews() {
         super.layoutSubviews()
         let resized = tableView.frame.size != bounds.size
-        tableView.frame = bounds
+        tableView.frame = bounds.offsetBy(dx: 0, dy: rowsPresentation.offset)
         fade.update(bounds: bounds)
         if resized {
             tableView.reloadData()
@@ -158,6 +185,11 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
     // MARK: Model
 
     private func rebuild() {
+        guard reorderState == nil else {
+            pendingRebuild = true
+            return
+        }
+        pendingRebuild = false
         let player = context.player
         let t = context.t
         let queue = player.queue
@@ -446,23 +478,62 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
 
     // MARK: Reveal
 
-    /// Compact rows and headers float in once the queue page shows.
-    private func updateRowVisibility(animated: Bool) {
-        let visible = !showsCurrentTrack || isActive
-        guard visible != rowsVisible else { return }
-        rowsVisible = visible
-        for cell in tableView.visibleCells {
-            guard !(cell is QueueCurrentCell) else { continue }
-            PlayerContentReveal.apply(to: cell.contentView, visible: visible, animated: animated)
-        }
-        for section in sections.indices {
-            guard let header = tableView.headerView(forSection: section) else { continue }
-            PlayerContentReveal.apply(to: header.contentView, visible: visible, animated: animated)
+    private func updateRowPresentation() {
+        let presentation = rowsPresentation
+        UIView.performWithoutAnimation {
+            // Move the rendered table contents before the viewport clips
+            // them. UIKit still lays out and reuses cells at their own positions.
+            tableView.frame = bounds.offsetBy(dx: 0, dy: presentation.offset)
+            for cell in tableView.visibleCells {
+                if let current = cell as? QueueCurrentCell {
+                    current.compensateForTableOffset(presentation.offset)
+                } else {
+                    apply(presentation, to: cell.contentView)
+                }
+            }
+            for section in sections.indices {
+                tableView.headerView(forSection: section)?.alpha = presentation.opacity
+            }
         }
     }
 
-    private func applyRevealState(to view: UIView) {
-        PlayerContentReveal.apply(to: view, visible: rowsVisible, animated: false)
+    private func apply(_ presentation: RowsPresentation, to view: UIView) {
+        view.alpha = presentation.opacity
+        view.isUserInteractionEnabled = isActive
+        view.accessibilityElementsHidden = !isActive
+    }
+
+    struct DepartureSnapshot {
+        let view: UIView
+        let frame: CGRect
+        let tracksArtwork: Bool
+    }
+
+    /// Captures the whole visible queue list for a Wide <-> Compact rotation
+    /// crossfade before `showsCurrentTrack` rebuilds the table.
+    func snapshotForRotation() -> UIView? {
+        guard reorderState == nil, !bounds.isEmpty else { return nil }
+        return resizableSnapshotView(from: bounds, afterScreenUpdates: false, withCapInsets: .zero)
+    }
+
+    /// Captures the leaving queue before it hides: when pinned at the current
+    /// track, only the upcoming rows below it (which follow the expanding cover
+    /// down); otherwise the whole visible list so unpinned exits still fade.
+    func snapshotForDeparture(hidingCurrentMetadata: () -> Void) -> DepartureSnapshot? {
+        guard reorderState == nil, !bounds.isEmpty else { return nil }
+        if isPinned, let row = currentRowFrame {
+            let top = row.maxY + 8
+            let frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(bounds.maxY - top, 0))
+            guard !frame.isEmpty,
+                  let snapshot = resizableSnapshotView(from: frame, afterScreenUpdates: false, withCapInsets: .zero)
+            else { return nil }
+            return DepartureSnapshot(view: snapshot, frame: frame, tracksArtwork: true)
+        }
+        let needsUpdate = isCurrentRowVisible
+        if needsUpdate { hidingCurrentMetadata() }
+        guard let snapshot = resizableSnapshotView(from: bounds, afterScreenUpdates: needsUpdate, withCapInsets: .zero)
+        else { return nil }
+        return DepartureSnapshot(view: snapshot, frame: bounds, tracksArtwork: false)
     }
 
     // MARK: Data source
@@ -493,12 +564,13 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
         switch row {
         case let .history(_, song):
             (cell as? QueueSongCell)?.configure(song: song, movable: false, context: context)
-            applyRevealState(to: cell.contentView)
+            apply(rowsPresentation, to: cell.contentView)
         case let .entry(entry, _):
             (cell as? QueueSongCell)?.configure(song: entry.song, movable: true, context: context)
-            applyRevealState(to: cell.contentView)
+            apply(rowsPresentation, to: cell.contentView)
         case .current:
             if let cell = cell as? QueueCurrentCell {
+                cell.compensateForTableOffset(rowsPresentation.offset)
                 cell.configure(
                     metadata: currentMetadata, height: currentHeaderHeight,
                     label: context.t("fullscreen.playing")
@@ -508,10 +580,10 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
             let subtitle = peek { context.player.queue.sourceName }
                 .map { context.t("fullscreen.queueFromSource", ["source": $0]) }
             (cell as? QueueTextCell)?.configureHeader(title: context.t("fullscreen.queueContinue"), subtitle: subtitle)
-            applyRevealState(to: cell.contentView)
+            apply(rowsPresentation, to: cell.contentView)
         case let .note(note):
             (cell as? QueueTextCell)?.configureNote(title: context.t(note.titleKey), symbol: note.symbol)
-            applyRevealState(to: cell.contentView)
+            apply(rowsPresentation, to: cell.contentView)
         case .anchor, .endSpacer:
             cell.isAccessibilityElement = false
             cell.accessibilityElementsHidden = true
@@ -559,7 +631,7 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
                 fadesBelow: fadesBelow
             )
         }
-        applyRevealState(to: header.contentView)
+        header.alpha = rowsPresentation.opacity
         return header
     }
 
@@ -580,7 +652,8 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
     }
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        switch row(at: indexPath) {
+        guard pageRowsPresentation == nil else { return false }
+        return switch row(at: indexPath) {
         case .history, .entry: true
         default: false
         }
@@ -617,9 +690,8 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
 
     // MARK: Moving
 
-    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        if case .entry = row(at: indexPath) { return true }
-        return false
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        cell.alpha = reorderState?.currentIndexPath == indexPath ? 0 : 1
     }
 
     /// The rows of `tier` in a section, with their index paths.
@@ -630,49 +702,212 @@ final class QueuePanelView: UIView, UITableViewDataSource, UITableViewDelegate, 
         }
     }
 
-    func tableView(
-        _ tableView: UITableView, targetIndexPathForMoveFromRowAt source: IndexPath,
-        toProposedIndexPath proposed: IndexPath
-    ) -> IndexPath {
-        guard case let .entry(_, tier) = row(at: source) else { return source }
-        let rows = tierRows(tier, in: source.section)
-        guard let first = rows.first, let last = rows.last else { return source }
-        if proposed.section < source.section { return IndexPath(row: first, section: source.section) }
-        if proposed.section > source.section { return IndexPath(row: last, section: source.section) }
-        return IndexPath(row: min(max(proposed.row, first), last), section: source.section)
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === reorderGesture else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+        guard pageRowsPresentation == nil, reorderState == nil,
+              !tableView.isDragging, !tableView.isDecelerating else { return false }
+        let point = gestureRecognizer.location(in: tableView)
+        guard let indexPath = tableView.indexPathForRow(at: point),
+              case .entry = row(at: indexPath),
+              let cell = tableView.cellForRow(at: indexPath) as? QueueSongCell
+        else { return false }
+        return cell.isPointInHandle(gestureRecognizer.location(in: cell))
     }
 
-    func tableView(_ tableView: UITableView, moveRowAt source: IndexPath, to destination: IndexPath) {
-        guard case let .entry(_, tier) = row(at: source), source != destination else { return }
-        let rows = tierRows(tier, in: source.section)
-        guard let first = rows.first else { return }
-        let from = source.row - first
-        let to = destination.row - first
-        var moved = sections[source.section].rows
-        moved.insert(moved.remove(at: source.row), at: destination.row)
-        sections[source.section].rows = moved
-        // As `Array.move(fromOffsets:toOffset:)` takes it.
-        context.player.move(in: tier, from: IndexSet(integer: from), to: to > from ? to + 1 : to)
+    @objc private func handleReorder(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            beginReorder(gesture)
+        case .changed:
+            guard let state = reorderState else { return }
+            let halfHeight = state.floatingView.bounds.height / 2
+            let rawY = gesture.location(in: self).y - state.touchOffsetY
+            let clampedY = min(max(rawY, halfHeight), max(bounds.height - halfHeight, halfHeight))
+            state.floatingView.center.y = clampedY
+            updateReorderTarget()
+        case .ended, .cancelled, .failed:
+            endReorder()
+        default:
+            break
+        }
     }
 
-    func tableView(
-        _ tableView: UITableView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath
-    ) -> [UIDragItem] {
-        guard case let .entry(entry, _) = row(at: indexPath) else { return [] }
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = entry.id
-        return [item]
+    private func beginReorder(_ gesture: UILongPressGestureRecognizer) {
+        let pointInTable = gesture.location(in: tableView)
+        guard let indexPath = tableView.indexPathForRow(at: pointInTable),
+              case let .entry(_, tier) = row(at: indexPath),
+              let cell = tableView.cellForRow(at: indexPath)
+        else { return }
+        let rows = tierRows(tier, in: indexPath.section)
+        guard let minRow = rows.first, let maxRow = rows.last else { return }
+
+        let floatingView = makeFloatingRowView(for: cell)
+        addSubview(floatingView)
+        cell.alpha = 0
+
+        let touchY = gesture.location(in: self).y
+        reorderState = ReorderState(
+            tier: tier,
+            section: indexPath.section,
+            initialIndexPath: indexPath,
+            currentIndexPath: indexPath,
+            minRow: minRow,
+            maxRow: maxRow,
+            floatingView: floatingView,
+            touchOffsetY: touchY - floatingView.center.y
+        )
+
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+            floatingView.transform = CGAffineTransform(scaleX: 1.015, y: 1.015)
+        }
+        context.haptic(.selection)
+        startAutoScroll()
     }
 
-    func tableView(
-        _ tableView: UITableView, dropSessionDidUpdate session: UIDropSession,
-        withDestinationIndexPath destinationIndexPath: IndexPath?
-    ) -> UITableViewDropProposal {
-        guard session.localDragSession != nil else { return UITableViewDropProposal(operation: .forbidden) }
-        return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    private func makeFloatingRowView(for cell: UITableViewCell) -> UIView {
+        let cellFrame = convert(cell.frame, from: tableView)
+        let container = UIView(frame: cellFrame)
+        container.layer.shadowColor = UIColor.black.cgColor
+        container.layer.shadowOpacity = 0.28
+        container.layer.shadowRadius = 14
+        container.layer.shadowOffset = CGSize(width: 0, height: 6)
+
+        let chrome = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+        chrome.frame = container.bounds
+        chrome.layer.cornerRadius = 10
+        chrome.layer.cornerCurve = .continuous
+        chrome.clipsToBounds = true
+
+        let tint = UIView(frame: chrome.bounds)
+        tint.backgroundColor = UIColor.white.withAlphaComponent(0.1)
+        chrome.contentView.addSubview(tint)
+
+        if let snapshot = cell.snapshotView(afterScreenUpdates: false) {
+            snapshot.frame = chrome.bounds
+            chrome.contentView.addSubview(snapshot)
+        }
+
+        container.addSubview(chrome)
+        return container
     }
 
-    func tableView(_ tableView: UITableView, performDropWith coordinator: UITableViewDropCoordinator) {}
+    private func updateReorderTarget() {
+        guard let state = reorderState else { return }
+        let centerInTable = tableView.convert(state.floatingView.center, from: self)
+        let targetRow: Int
+        if let hit = tableView.indexPathForRow(at: centerInTable) {
+            if hit.section < state.section {
+                targetRow = state.minRow
+            } else if hit.section > state.section {
+                targetRow = state.maxRow
+            } else {
+                targetRow = min(max(hit.row, state.minRow), state.maxRow)
+            }
+        } else {
+            let firstRect = tableView.rectForRow(at: IndexPath(row: state.minRow, section: state.section))
+            let lastRect = tableView.rectForRow(at: IndexPath(row: state.maxRow, section: state.section))
+            if centerInTable.y < firstRect.minY {
+                targetRow = state.minRow
+            } else if centerInTable.y > lastRect.maxY {
+                targetRow = state.maxRow
+            } else {
+                return
+            }
+        }
+
+        guard targetRow != state.currentIndexPath.row else { return }
+        let destination = IndexPath(row: targetRow, section: state.section)
+        var moved = sections[state.section].rows
+        moved.insert(moved.remove(at: state.currentIndexPath.row), at: destination.row)
+        sections[state.section].rows = moved
+        tableView.moveRow(at: state.currentIndexPath, to: destination)
+        reorderState?.currentIndexPath = destination
+        tableView.cellForRow(at: destination)?.alpha = 0
+        context.haptic(.selection)
+    }
+
+    private func endReorder() {
+        stopAutoScroll()
+        guard let state = reorderState else { return }
+        reorderState = nil
+
+        if state.currentIndexPath != state.initialIndexPath {
+            let from = state.initialIndexPath.row - state.minRow
+            let to = state.currentIndexPath.row - state.minRow
+            // As `Array.move(fromOffsets:toOffset:)` takes it.
+            context.player.move(in: state.tier, from: IndexSet(integer: from), to: to > from ? to + 1 : to)
+        }
+
+        let targetRect = convert(tableView.rectForRow(at: state.currentIndexPath), from: tableView)
+        UIView.animate(
+            withDuration: 0.16,
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseOut],
+            animations: {
+                state.floatingView.transform = .identity
+                state.floatingView.center = CGPoint(x: targetRect.midX, y: targetRect.midY)
+                state.floatingView.layer.shadowOpacity = 0
+            },
+            completion: { [weak self] _ in
+                self?.tableView.cellForRow(at: state.currentIndexPath)?.alpha = 1
+                state.floatingView.removeFromSuperview()
+                if self?.pendingRebuild == true {
+                    self?.rebuild()
+                }
+            }
+        )
+    }
+
+    private func startAutoScroll() {
+        stopAutoScroll()
+        lastAutoScrollTimestamp = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(autoScrollStep(_:)))
+        link.add(to: .main, forMode: .common)
+        autoScrollLink = link
+    }
+
+    private func stopAutoScroll() {
+        autoScrollLink?.invalidate()
+        autoScrollLink = nil
+    }
+
+    @objc private func autoScrollStep(_ link: CADisplayLink) {
+        guard let state = reorderState else {
+            stopAutoScroll()
+            return
+        }
+        let dt = min(max(link.timestamp - lastAutoScrollTimestamp, 0), 0.05)
+        lastAutoScrollTimestamp = link.timestamp
+
+        let edgeZone: CGFloat = 56
+        let maxSpeed: CGFloat = 480
+        let y = state.floatingView.center.y
+        var velocity: CGFloat = 0
+        if y < edgeZone {
+            velocity = -maxSpeed * (1 - max(y, 0) / edgeZone)
+        } else if y > bounds.height - edgeZone {
+            velocity = maxSpeed * (1 - max(bounds.height - y, 0) / edgeZone)
+        }
+        guard velocity != 0 else { return }
+
+        let minOffset = -tableView.adjustedContentInset.top
+        let maxOffset = max(minOffset, tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+        let nextOffset = min(max(tableView.contentOffset.y + velocity * CGFloat(dt), minOffset), maxOffset)
+        guard nextOffset != tableView.contentOffset.y else { return }
+        tableView.contentOffset.y = nextOffset
+        updateReorderTarget()
+    }
+
+    private struct ReorderState {
+        let tier: QueueTier
+        let section: Int
+        let initialIndexPath: IndexPath
+        var currentIndexPath: IndexPath
+        let minRow: Int
+        let maxRow: Int
+        let floatingView: UIView
+        let touchOffsetY: CGFloat
+    }
 }
 
 /// The compact queue's 380ms ease to an anchor, driven a frame at a time so
@@ -734,6 +969,8 @@ private final class QueueSongCell: UITableViewCell {
         subtitle.textColor = UIColor.white.withAlphaComponent(0.6)
         subtitle.adjustsFontForContentSizeCategory = true
         contentView.addSubview(subtitle)
+        handle.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        handle.contentMode = .center
         handle.tintColor = UIColor.white.withAlphaComponent(0.4)
         contentView.addSubview(handle)
         isAccessibilityElement = true
@@ -776,6 +1013,10 @@ private final class QueueSongCell: UITableViewCell {
         setNeedsLayout()
     }
 
+    func isPointInHandle(_ point: CGPoint) -> Bool {
+        !handle.isHidden && point.x >= bounds.width - 48
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
@@ -812,6 +1053,7 @@ private final class QueueCurrentCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
+        clipsToBounds = false
         coverButton.addAction(UIAction { [weak self] _ in self?.action?() }, for: .primaryActionTriggered)
         contentView.addSubview(coverButton)
     }
@@ -829,6 +1071,15 @@ private final class QueueCurrentCell: UITableViewCell {
             contentView.addSubview(metadata)
         }
         setNeedsLayout()
+    }
+
+    /// The current track's labels and actions keep their place while the
+    /// list below them travels. The shared artwork uses this same fixed slot.
+    func compensateForTableOffset(_ offset: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = CATransform3DMakeTranslation(0, -offset, 0)
+        CATransaction.commit()
     }
 
     override func layoutSubviews() {
@@ -1049,11 +1300,20 @@ private final class QueueHeaderView: UITableViewHeaderFooterView {
         // The fill stays inside the header's bounds: headers draw above
         // cells, so any overhang would cover the neighboring rows' covers.
         fillView?.frame = bounds
+        let height = max(bounds.height, 1)
+        let locations: [NSNumber] = [0, NSNumber(value: Double(max(1 - 18 / height, 0))), 1]
+        if UIView.inheritedAnimationDuration > 0 {
+            fillFade.animateMatchingView(layer, keyPath: "bounds", to: CGRect(origin: .zero, size: bounds.size))
+            fillFade.animateMatchingView(
+                layer, keyPath: "position", to: CGPoint(x: bounds.midX, y: bounds.midY)
+            )
+            fillFade.animateMatchingView(layer, keyPath: "locations", to: locations)
+            return
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fillFade.frame = bounds
-        let height = max(bounds.height, 1)
-        fillFade.locations = [0, NSNumber(value: Double(max(1 - 18 / height, 0))), 1]
+        fillFade.locations = locations
         CATransaction.commit()
     }
 }

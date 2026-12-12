@@ -275,6 +275,10 @@ public struct CoordinationClient: Sendable {
         return try await client.callUnary(tag: "Coordination.getAlbumTrackCovers", payload: RpcVoid(), errorType: CoordinationGetAlbumTrackCoversError.self)
     }
 
+    public func getShuffleExclusions() async throws -> CoordinationShuffleExclusions {
+        return try await client.callUnary(tag: "Coordination.getShuffleExclusions", payload: RpcVoid(), errorType: CoordinationGetShuffleExclusionsError.self)
+    }
+
     public func getState() async throws -> CoordinationState {
         return try await client.callUnary(tag: "Coordination.getState", payload: RpcVoid(), errorType: CoordinationGetStateError.self)
     }
@@ -311,6 +315,10 @@ public struct CoordinationClient: Sendable {
         let _: RpcVoid = try await client.callUnary(tag: "Coordination.setAlbumTrackCover", payload: payload, errorType: CoordinationSetAlbumTrackCoverError.self)
     }
 
+    public func setShuffleExclusions(_ payload: CoordinationSetShuffleExclusionsPayload) async throws -> Void {
+        let _: RpcVoid = try await client.callUnary(tag: "Coordination.setShuffleExclusions", payload: payload, errorType: CoordinationSetShuffleExclusionsError.self)
+    }
+
     public func targetReady(_ payload: CoordinationTargetReadyPayload) async throws -> Void {
         let _: RpcVoid = try await client.callUnary(tag: "Coordination.targetReady", payload: payload, errorType: CoordinationTargetReadyError.self)
     }
@@ -321,6 +329,10 @@ public struct CoordinationClient: Sendable {
 
     public func watchEvents() -> AsyncThrowingStream<CoordinationEvent, Error> {
         return client.callStream(tag: "Coordination.watchEvents", payload: RpcVoid(), errorType: CoordinationWatchEventsError.self)
+    }
+
+    public func watchShuffleExclusions() -> AsyncThrowingStream<CoordinationShuffleExclusions, Error> {
+        return client.callStream(tag: "Coordination.watchShuffleExclusions", payload: RpcVoid(), errorType: CoordinationWatchShuffleExclusionsError.self)
     }
 
     public func watchState() -> AsyncThrowingStream<CoordinationState, Error> {
@@ -407,6 +419,10 @@ public struct LibraryClient: Sendable {
 
     public func rememberSongs(_ payload: LibraryRememberSongsPayload) async throws -> Void {
         let _: RpcVoid = try await client.callUnary(tag: "Library.rememberSongs", payload: payload, errorType: LibraryRememberSongsError.self)
+    }
+
+    public func reorderPlaylist(_ payload: PlaylistReorder) async throws -> Void {
+        let _: RpcVoid = try await client.callUnary(tag: "Library.reorderPlaylist", payload: payload, errorType: LibraryReorderPlaylistError.self)
     }
 
     public func search(_ payload: LibrarySearch) async throws -> LibrarySearchResult {
@@ -651,6 +667,10 @@ public struct QueueClient: Sendable {
 
     public func setShuffle(_ payload: QueueSetShufflePayload) async throws -> QueueAddToUserQueueSuccess {
         return try await client.callUnary(tag: "Queue.setShuffle", payload: payload, errorType: QueueSetShuffleError.self)
+    }
+
+    public func setShuffleSkip(_ payload: QueueShuffleSkip) async throws -> Void {
+        let _: RpcVoid = try await client.callUnary(tag: "Queue.setShuffleSkip", payload: payload)
     }
 
     public func updateContextQueue(_ payload: QueueUpdateContextQueuePayload) async throws -> QueueAddToUserQueueSuccess {

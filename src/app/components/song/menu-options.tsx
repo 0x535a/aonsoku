@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { OptionsButtons } from "@/app/components/options/buttons";
+import { SkipInShuffleItem } from "@/app/components/options/skip-in-shuffle-item";
 import { ContextMenuSeparator } from "@/app/components/ui/context-menu";
 import { useOptions } from "@/app/hooks/use-options";
 import { useSongStarMutation } from "@/app/hooks/use-song-star-mutation";
@@ -74,9 +75,8 @@ export function SongMenuOptions({
     addToPlaylist,
     removeSongFromPlaylist,
     openSongInfo,
-    isOnPlaylistPage,
+    canRemoveFromPlaylist,
   } = useOptions();
-  const songIndexes = [index.toString()];
   const isCached = useIsAudioCached(song.id);
   const libraryCaching = useLibraryCaching();
   const isUserQueueEmpty = usePlayerStore(
@@ -109,12 +109,12 @@ export function SongMenuOptions({
           addToPlaylistFn={(id) => addToPlaylist(id, song.id)}
         />
       </OptionsButtons.AddToPlaylistOption>
-      {isOnPlaylistPage && (
+      {canRemoveFromPlaylist && (
         <OptionsButtons.RemoveFromPlaylist
           variant={variant}
           onClick={(e) => {
             e.stopPropagation();
-            removeSongFromPlaylist(songIndexes);
+            removeSongFromPlaylist([{ index, songId: song.id }]);
           }}
         />
       )}
@@ -161,6 +161,8 @@ export function SongMenuOptions({
           />
         ))}
       {libraryCaching && <ContextMenuSeparator />}
+      <SkipInShuffleItem variant={variant} songs={[song]} />
+      <ContextMenuSeparator />
       <OptionsButtons.SongInfo
         variant={variant}
         onClick={(e) => {

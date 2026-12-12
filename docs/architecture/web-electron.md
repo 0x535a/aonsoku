@@ -19,6 +19,19 @@ The shared React SPA in src/ (Web and Electron renderer) and the Electron main p
   scroll within 44px of where it rested goes back, a longer one moves on, so
   the current song is at the top or just below the queue.
 
+- **Menu bar (Electron on macOS)**: `electron/main/core/menu.ts` builds the
+  menu bar the native Mac app and the iPad have (layout and shortcuts in
+  apple-mac.md, `MacMainMenu`). The renderer owns its titles and state:
+  `src/app/observers/app-menu-observer.tsx` sends `AppMenuState` (titles in
+  the renderer's language from the `appMenu.*` and shared keys, enablement,
+  check marks) over `IpcChannels.UpdateAppMenu`, and main rebuilds the menu;
+  a chosen item comes back as an `AppMenuAction` on
+  `IpcChannels.AppMenuAction` and the observer runs it through the stores,
+  the router and `requestCommandMenuOpen` (Search). About, Native Player
+  Debug… and the repository stay in main. Lyrics and Queue toggle the
+  desktop drawer. The page receives keys before the menu, so items whose
+  keys the renderer binds itself (Space, ⌘←/⌘→, ⌘↑/⌘↓, ⌘S, ⌘F, ⌘,) ignore
+  clicks `triggeredByAccelerator`; ⌘R (repeat) is only the renderer's.
 - Platform/runtime detection is centralized in `src/utils/capabilities.ts`,
   with lower-level helpers in `src/utils/desktop.ts` and
   `src/utils/platform.ts`.
@@ -134,6 +147,21 @@ account reset), and `CachedImage` derives its cache keys from the per-album
 answer so mounted covers switch at once. Cover warmup (worker, main-thread
 fallback and Electron main) also caches the own covers of those albums'
 songs, falling back to `getAlbum` when the songs are not stored locally.
+
+"Skip when shuffling" marks songs and albums (song, album, fullscreen,
+queue and multi-select menus; never Companion previews). The marks live in
+`src/store/shuffle-exclusions.store.ts` (namespace `shuffleExclusions`,
+synced like the track covers and cleared by account reset); the device
+setting `settings.shuffle.skipInPlaylists` (Audio settings) stays in
+`player_store`. `src/player/shuffle-skip.ts` turns them into the core's
+`isSkipped` predicate for the queue's source (`shuffleSkipApplies`: never
+for an album, for a playlist only with the setting, always for Favorites
+and sourceless lists). Every renderer shuffle passes it: `setSongList`
+(the shuffled start is picked among eligible songs, also for remote
+senders), `toggleShuffle`, the repeat change while shuffled, the queue
+replacement dialog's "Play next", and the Electron `NativeQueueController`
+equivalents. The current song and the user queue are never filtered, and
+unshuffle restores the full list.
 
 ## Data Flow
 
@@ -291,6 +319,96 @@ is on. The saved `starred` album order migrates to Recently Added with the
 switch enabled. Favorite Songs has a localized queue source name and a null
 source ID. Remote playback sends `play_at_index` with track IDs, and Handoff
 includes the actual context queue.
+
+## Playlist editing
+
+Edit, Delete and Remove from playlist show only on editable playlists
+(`isPlaylistEditable` in `src/utils/playlist-editable.ts`: not Favorite Songs,
+and owned by the account or ownerless), the set the Add-to-playlist picker
+lists. `src/service/playlists.ts` creates a playlist with its songs in one
+`createPlaylist` request and sends the comment and visibility only when the
+server did not set them; if that update fails the playlist stays created and
+an edit error shows. `updatePlaylist` sends `comment` whenever the caller
+passes one, so an empty one clears it. After a write, `src/queries/playlists.ts`
+puts the playlist read back from the server into its detail query and
+refreshes the playlist list. Removing songs re-reads the playlist first and
+sends the indexes only if each still holds the song the user picked;
+otherwise it sends nothing, refreshes and shows `playlist.form.changed`.
+Songs added to a downloaded playlist are downloaded, and deleting a
+downloaded playlist removes its download. A playlist download records no
+song membership, so songs removed from it stay downloaded.
+
+On Electron the sidebar, Playlists page and picker read the main-process
+store. Each renderer playlist write calls `refreshNativePlaylists`
+(`src/native/data`); the main process's `refreshPlaylists` re-reads
+`getPlaylists` when its store holds a library and emits `dataChanged`. Native
+sync never writes the renderer's Dexie playlist copies, so on a `playlists`
+change the native sync adapter fetches each loaded playlist whose `changed`
+or song count differs from the main-process list from the server instead of
+re-reading Dexie.
+
+## Web and Electron playlist order
+
+Both layouts save an order with `playlists.reorder`
+(`src/service/playlists.ts`), which reads the playlist again: if the new list
+is not a permutation of the server's entries it writes nothing and throws
+`PlaylistChangedError` (`playlist.form.changed`); an unchanged order sends
+nothing; otherwise one `createPlaylist?playlistId=…&songId=…` replaces the
+tracks (Subsonic has no move endpoint) and the Dexie copy is refreshed. On
+Electron the request goes through the main-process bridge, which keeps the
+repeated `songId` parameters, and the write calls `refreshNativePlaylists`
+like the other playlist writes. Neither touches the playing queue.
+
+**Desktop layout** (`useIsMobile()` false): the playlist page reorders by
+dragging its rows. `DataTable` (`src/app/components/ui/data-table.tsx`) has an
+opt-in `reorder` mode (`enabled`, `getItemId`, `getItemLabel`, `onReorder`)
+that the page passes only for editable playlists (`isPlaylistEditable`,
+never Favorite Songs); dragging is off while offline, with fewer than two
+songs, or while any column sort or filter is active. A mouse drags a row from
+anywhere once it moves 5 px (`TableRowPointerSensor`), so clicks,
+double-clicks, selection and context menus keep working; touch and pen drag
+from the grip in the row's leading cell (shown on hover with a mouse, always
+without one), which is also the keyboard activator (Space/Enter, arrows,
+Escape; the row's Enter-to-play and the table's arrow navigation stand down
+during a drag). Rows are keyed by position + song ID when first seen: a key
+follows its song object through moves and stays at its position when a
+reload brings the same song there, so repeated songs move on their own and
+rows are not remounted. Row selection holds positions, so it is remapped by
+key after every change and drops rows that are gone. A drop shows the new
+order at once and calls `usePlaylistDragOrder`
+(`src/app/hooks/use-playlist-drag-order.ts`), which writes the order into the
+detail query and saves it: one save per playlist at a time, drops made
+meanwhile only update the detail and the newest order is sent once when the
+save ends. Success shows no toast; the server's copy replaces the detail
+quietly (no refetch, so the page neither falls back to its skeleton nor loses
+scroll) and the playlist list is invalidated. A changed playlist shows
+`playlist.form.changed`, any other error `playlist.reorder.toast.error`; both
+reload the playlist from the server (the last confirmed copy if that fails).
+While a save runs, `isPlaylistOrderSaving` (`src/queries/playlists.ts`) keeps
+the Electron native sync adapter from replacing that detail.
+
+**Mobile layout**: there is no separate order item. The Edit playlist form
+(`CreatePlaylistDialog` in edit mode,
+`src/app/components/playlist/form-dialog.tsx`, opened from `PlaylistOptions`,
+which only offers Edit on editable playlists) shows, when `useIsMobile()` is
+true and the playlist had at least two songs, its songs below the name,
+comment and public fields in one scrolling area, so the dialog fits the
+screen. Create mode and the desktop layout show the fields only. The form is
+mounted each time the dialog opens; it loads the playlist fresh from the
+server the first time it shows the list and keeps that order if the layout
+changes. While the list loads, or if loading fails (an inline server or
+offline error), the fields still work and Save saves only them. The list
+(`PlaylistReorderList`, `reorder-list.tsx`) sorts with @dnd-kit drag handles
+(pointer, touch, keyboard; Escape cancels a drag before it closes the
+dialog); rows are keyed by position + song ID, so repeated songs move on
+their own. The form's one Save button updates the fields (skipped on a retry
+when they were saved and have not changed since), then calls
+`playlists.reorder` only when the order differs from the loaded one, and
+nothing moves while it saves. All succeeded: `playlist.form.edit.toast.success`
+once and the dialog closes. The fields failed: `playlist.form.edit.toast.error`.
+A changed playlist: `playlist.form.changed`, the detail and list queries are
+refreshed and the list reloads from the server. Any other order failure:
+`playlist.reorder.toast.error`. On every failure the form stays open.
 
 ## Web layout after iPad
 

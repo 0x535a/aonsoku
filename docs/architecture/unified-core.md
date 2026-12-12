@@ -105,6 +105,15 @@ before admitting a session.
 
 The Phase 1 queue slice in `packages/core/src/queue` owns context and manual
 queues, shuffle and repeat, replacement confirmation, and handoff snapshots.
+Like the Web queue, `setContextQueue` starts the context queue at the selected
+song (earlier songs follow at the end only with repeat-all), keeps the whole
+selection in `originalContextSongs`, and returns where the song now is: hosts
+play that index, not the one they passed. Shuffle and repeat changes rebuild
+the queue around the current context song from that selection. Moving onto
+the last song with repeat-all appends the queue once more, so the next cycle
+repeats the order just played and Previous crosses the boundary. Electron's
+desktop behavior takes the renderer's prepared queue as given and leaves the
+rebuilds to the renderer, which mirrors the repeat append on queue events.
 `QueueRpcs` exposes queue state and returns playback actions and events for
 callers to execute. In the production core, `SessionScope` owns a queue per
 admitted account and a separate signed-out queue. Watchers follow the active
@@ -123,6 +132,39 @@ projects the queue into the Compose player and imports a saved native queue
 and position on first core restore. Apple imports the queue the old native
 player left in `playbackState`/`queueState` (or that the desktop migration
 adopted) once, through `LegacyPlaybackState`, and clears it afterwards.
+
+Skip in shuffle. `Queue.setShuffleSkip(QueueShuffleSkip {songIds, albumIds,
+skipInPlaylists})` stores what the session's queue leaves out of its next
+shuffle; it never reorders the queue or publishes state. Hosts push it
+whenever the account's marks (`Coordination.watchShuffleExclusions`) or the
+device's "skip in playlists" setting change, and again after each account
+session starts: every admitted account, and the signed-out state, has its
+own queue, which starts with nothing skipped. A song is skipped when its id
+or album id is marked and `shuffleSkipApplies` to the queue's source: never
+for an album or radio, for a playlist only with `skipInPlaylists`, always
+otherwise (no source, artist, genre, and the Favorites playlist
+`__aonsoku_favorites__`). In core mode `setShuffle(true)` rebuilds the queue
+from the selection with the current entry first and the other songs not
+skipped, shuffled; desktop mode drops skipped entries from the whole
+context, played ones included, except the current entry, then shuffles the
+upcoming part. The user queue is never filtered, and when every other entry
+would go nothing is filtered.
+`originalContextSongs` keeps the full list, so unshuffle restores skipped
+songs in place, and `updateContextQueue` while shuffled keeps the entries
+only the original holds (an update that adds the same song back takes its
+place). A change of marks or setting never reorders a shuffled queue; it
+applies from the next `setShuffle(true)` and, in core mode, when a repeat
+change rebuilds the shuffled queue (bringing back songs no longer skipped).
+Repeat-all repeats the order just played, so the cycle boundary applies no
+new marks. The core keeps whatever entry
+is current, so hosts pick a shuffled start among eligible songs
+(`pickRandomStartIndex`'s `isEligible`). Web and the Electron renderer
+apply the same rule through the optional `isSkipped` predicate of
+`buildContextQueueSongs`, `applyShuffleOn`,
+`rebuildContextQueueForLoopState`, `reshuffleContextForWrap` and
+`transitionSetSongList`, built from `makeShuffleSkip` and
+`isSkippedInShuffle` when `shuffleSkipApplies` to their source. Handoff
+keeps the sender's order as it is.
 
 ## Lyrics domain
 
@@ -339,8 +381,8 @@ artists as ID3 artists), `getTopSongs`, `getRandomSongs`, `getSongsByGenre`,
 `getStarred`, `getPlaylists`, `getUser`, `getScanStatus` and `startScan` (the
 only non-idempotent one). They return cover art IDs and plain metadata, never
 signed URLs. Playlist writes go through `Library.createPlaylist`,
-`updatePlaylist` and `deletePlaylist`, scrobbles through Playback, and lyrics
-(including classic `getLyrics`) through `Lyrics.load`.
+`updatePlaylist`, `reorderPlaylist` and `deletePlaylist`, scrobbles through
+Playback, and lyrics (including classic `getLyrics`) through `Lyrics.load`.
 
 ## Library domain
 
@@ -360,7 +402,13 @@ migration imports them and the same transaction drops the staged tables.
 `AppModel` mirrors admitted credentials and pending switches for native services
 and erases native account data before confirming a core erase. Sign-out closes
 the core scope and drains the bridge. Metadata sync stages persist tier
-checkpoints and report progress through a cancellable stream. Home scopes
+checkpoints and report progress through a cancellable stream.
+`Library.reorderPlaylist` saves a new song order by replacing the playlist's
+songs (`createPlaylist?playlistId=` with every `songId`; Subsonic has no move
+endpoint). Under the library write lock it first refetches the playlist and
+writes only a permutation of the server's current entries; otherwise it stores
+the fresh copy and fails with `LibraryError` `playlistChanged`. An unchanged
+order sends nothing. Home scopes
 `home.snapshot.v1` to the primary address and username. Only a local carousel
 selection or a server fallback for an empty local library starts its 24-hour
 timer. Section refreshes preserve that timer. The Apple repository and Home
@@ -414,12 +462,22 @@ account observers and calls Playback.clear while the core account is still open.
 
 `Coordination.setAlbumTrackCover`, `getAlbumTrackCovers` and the
 `watchAlbumTrackCovers` stream serve the account's "Always use track covers"
-albums whether or not coordination is configured. The document is one
-`kv_snapshots` row (`coordination.preferences.albumTrackCovers.v1`, see
-`preference-store.ts`); it moves with kept account data and is erased with
-the account. The service always adds `PREFERENCES` to `hello`, decodes
+albums whether or not coordination is configured.
+`Coordination.setShuffleExclusions({kind: "song" | "album", ids, enabled})`,
+`getShuffleExclusions` and the `watchShuffleExclusions` stream
+(`CoordinationShuffleExclusions {songIds, albumIds}`) do the same for the
+songs and albums left out of shuffles; one call marks or clears many ids,
+and an empty or over-long key fails the whole call with `bad_message`.
+Each namespace is one `kv_snapshots` row
+(`coordination.preferences.albumTrackCovers.v1`,
+`coordination.preferences.shuffleExclusions.v1`, see
+`preference-store.ts`); they move with kept account data and are erased with
+the account. The core never feeds the exclusions to the queue itself: hosts
+watch them and push them with `Queue.setShuffleSkip` (see "Queue domain").
+The service always adds `PREFERENCES` to `hello`, decodes
 `welcome.negotiated` and `preferences_changed`, and runs one preference
-sync at a time in the account scope (coordination.md, "Account
+sync at a time in the account scope, pushing then pulling each namespace in
+turn (coordination.md, "Account
 preferences"); a 404/405 marks the connection unsupported until the next
 welcome, other failures retry on the heartbeat tick.
 

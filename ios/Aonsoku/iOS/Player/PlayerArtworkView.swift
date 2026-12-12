@@ -69,18 +69,19 @@ final class PlayerCoverView: UIView {
         // A cover that is not square sits whole in the middle of the fill.
         let imageFrame = ArtworkFit.frame(of: imageView.image?.size ?? bounds.size, in: bounds)
         imageView.frame = imageFrame
-        imageView.layer.cornerRadius = ArtworkFit.cornerRadius(
+        let imageCorner = ArtworkFit.cornerRadius(
             PlayerArtworkGeometry.cornerRadius(side: side), for: imageFrame
         )
+        imageView.layer.animateMatchingView(imageView.layer, keyPath: "cornerRadius", to: imageCorner)
         imageView.layer.cornerCurve = .continuous
         let symbolSide = max(side * 0.3, 10)
         placeholder.frame = CGRect(
             x: bounds.midX - symbolSide / 2, y: bounds.midY - symbolSide / 2, width: symbolSide, height: symbolSide
         )
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        radioFill.frame = bounds
-        CATransaction.commit()
+        radioFill.animateMatchingView(layer, keyPath: "bounds", to: bounds)
+        radioFill.animateMatchingView(
+            layer, keyPath: "position", to: CGPoint(x: bounds.midX, y: bounds.midY)
+        )
         let radioSide = side * 0.32
         radioSymbol.frame = CGRect(
             x: bounds.midX - radioSide / 2, y: bounds.midY - radioSide / 2, width: radioSide, height: radioSide
@@ -228,18 +229,26 @@ final class PlayerArtworkView: UIView {
         fatalError("init(coder:) is not supported")
     }
 
-    /// The image's frame, corner radius and shadow, all at once.
+    /// The image's frame, corner radius and shadow, all at once. Uses `bounds`
+    /// and `center` so an active scale transform on the artwork never skews its
+    /// internal layout.
     func place(_ frame: CGRect, cornerRadius: CGFloat, shadowRadius: CGFloat) {
-        let frame = CGRect(
-            x: frame.minX, y: frame.minY, width: max(frame.width, 0), height: max(frame.height, 0)
-        )
-        if self.frame != frame { self.frame = frame }
+        let size = CGSize(width: max(frame.width, 0), height: max(frame.height, 0))
+        let targetBounds = CGRect(origin: .zero, size: size)
+        let targetCenter = CGPoint(x: frame.midX, y: frame.midY)
+        if bounds != targetBounds { bounds = targetBounds }
+        if center != targetCenter { center = targetCenter }
         let radius = max(cornerRadius, 0)
         let shadow = max(shadowRadius, 0)
-        guard radius != self.cornerRadius || shadow != self.shadowRadius || clip.frame != bounds else { return }
-        self.cornerRadius = radius
-        self.shadowRadius = shadow
-        layoutClip()
+        let needsClipLayout = radius != self.cornerRadius || shadow != self.shadowRadius || clip.frame != bounds
+        if needsClipLayout {
+            self.cornerRadius = radius
+            self.shadowRadius = shadow
+            layoutClip()
+        }
+        if UIView.inheritedAnimationDuration > 0 {
+            cover.layoutIfNeeded()
+        }
     }
 
     override func layoutSubviews() {
@@ -248,16 +257,20 @@ final class PlayerArtworkView: UIView {
     }
 
     private func layoutClip() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         clip.frame = bounds
-        clip.layer.cornerRadius = cornerRadius
-        layer.shadowOpacity = shadowRadius > 0 ? 0.35 : 0
-        layer.shadowRadius = shadowRadius
-        layer.shadowOffset = CGSize(width: 0, height: shadowRadius / 2)
-        layer.shadowPath = shadowRadius > 0
-            ? UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath : nil
-        CATransaction.commit()
+        clip.layer.animateMatchingView(layer, keyPath: "cornerRadius", to: cornerRadius)
+        let opacity: Float = shadowRadius > 0 ? 0.35 : 0
+        let offset = CGSize(width: 0, height: shadowRadius / 2)
+        let path: CGPath? = shadowRadius > 0
+            ? UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
+            : nil
+        layer.animateMatchingView(layer, keyPath: "shadowOpacity", to: opacity)
+        layer.animateMatchingView(layer, keyPath: "shadowRadius", to: shadowRadius)
+        layer.animateMatchingView(layer, keyPath: "shadowOffset", to: offset)
+        layer.animateMatchingView(
+            layer, keyPath: "shadowPath", to: path,
+            fallbackFrom: UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
+        )
         cover.frame = clip.bounds
         hoverDim.frame = clip.bounds
         let side = bounds.width * 0.45

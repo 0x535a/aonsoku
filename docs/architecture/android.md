@@ -68,6 +68,12 @@ Kotlin + Jetpack Compose app under android/. It does not use Capacitor, a WebVie
   only pure arithmetic needed before an RPC: a shuffled start index that avoids
   recent starts, the replacement-confirmation predicate and removal of one
   context song; the core owns the queue, its shuffle order and history.
+  `QueuePlanner.shuffleSkipApplies` ports the core rule (album never,
+  playlist only with `shuffleSkipInPlaylists`, anything else including
+  Favorite Songs always): when it applies, the local and remote shuffled start
+  index is picked among songs that are not marked, and the shuffled "play
+  next" of the replacement confirmation leaves the marked songs out, unless
+  every song is marked.
 - The legacy audio cache (`audio/AudioCacheService`, `AppServices.audioCache`)
   no longer downloads anything. The Offline domain of the core downloads and
   keeps audio; the service only keeps what the earlier Android versions
@@ -174,7 +180,14 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   core session for playback, downloads and coordination. The session watcher
   propagates route promotion without replacing the account scope.
 - `data/`: `LibraryRepository` uses Library RPCs for local queries, Home,
-  favorites and playlist writes. Signed Subsonic RPCs handle server browsing,
+  favorites and playlist writes. Creating a playlist always sends its comment
+  and visibility (quick-create: private) in a follow-up update; once the server
+  created it, the playlist counts as created even if that update fails, and a
+  server that answers without the playlist has it looked up by name after a
+  refresh. Removing songs carries the song ID seen at each index; the
+  repository refreshes the playlist first and removes nothing when an index
+  no longer holds that song (the page reloads the fresh copy and says
+  `playlist.form.changed`). Signed Subsonic RPCs handle server browsing,
   search, ratings and radio. Details show a local copy first where available,
   then refresh online. Server-ordered album lists prefer the server online.
   Search uses the server until the first sync completes or when local search
@@ -197,6 +210,17 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   core's `watchAlbumTrackCovers` for the session, toggled from the album
   menu. Queued songs bake the decision into `QueueSong.coverArtId`, and
   offline cover downloads include the track covers of those albums.
+- Skip when shuffling: `AppGraph.shuffleExclusions`
+  (`data/ShuffleExclusions.kt`) mirrors the core's `watchShuffleExclusions`
+  (marked song and album ids) for the session the same way and writes with
+  `setShuffleExclusions`, reloading on failure. The song menu and the
+  current-song menu (never for Companion previews) and the album menu have a
+  "Skip when shuffling" check item; a song of a marked album shows it checked
+  and disabled. The per-device `AppSettings.shuffleSkipInPlaylists` (Audio
+  settings, off by default) lets playlist shuffles skip too. `PlayerController`
+  pushes both sets and the setting to `Queue.setShuffleSkip` whenever they
+  change and after every session start (each account queue starts with
+  nothing skipped); the core leaves the marked songs out at each shuffle.
 - `data/lyrics/`: `LyricsRepository` (`AppGraph.lyrics`) resolves lyrics through
   the packaged core. OpenSubsonic structured lyrics
   (`getLyricsBySongId`) come from the Room `lyrics` table or the server and
@@ -302,8 +326,11 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
     `ui/detail` (album, artist, playlist). Favorite Songs is the first playlist
     in Library and Playlists. It uses the shared Playlist detail with fixed
     heart artwork, the rose header tint, and the title from Web's
-    `favorites.playlistTitle`. The add-to-playlist sheet shows the user's real
-    playlists. `FavoritesRoute` redirects restored navigation stacks to the
+    `favorites.playlistTitle`. A playlist is editable when it is not Favorite
+    Songs and the user owns it or it has no owner (`Playlist.isEditableBy`,
+    the same rule as Apple): only those get Edit, Delete and "remove from
+    playlist", and only those are listed by the add-to-playlist sheet.
+    `FavoritesRoute` redirects restored navigation stacks to the
     virtual playlist. Albums, Artists and Songs expose independent Favorites
     switches that work with their ordering and search. The saved `starred`
     album order migrates to Recently Added with Favorites enabled.
@@ -314,6 +341,28 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   - Lazy list keys must be unique: lists that may repeat a song (album
     tracks and playlists) key by index + id, and id-keyed lists are
     de-duplicated before they reach a lazy layout.
+  - A playlist's song order is edited in its Edit form
+    (`Overlay.PlaylistForm`, `ui/overlays/PlaylistDialogs.kt`); there is no
+    separate menu item or page. For a playlist the user may change (not
+    Favorite Songs; theirs or without an owner) with at least two songs
+    (`canEditOrder`), the edit form is a large modal sheet (85% of the
+    height, so the toasts at the top stay visible) whose one lazy column
+    holds the name, comment and public fields and then the songs. They load
+    from the server when the form opens (`PlaylistOrderState` in
+    `ui/overlays/PlaylistOrderList.kt`) and are dragged by their handles with
+    `ui/components/Reorder.kt` (rows keyed by loaded position + id; "Move
+    up"/"Move down" for screen readers). Creating a playlist, and editing
+    any other, stays an alert dialog. While the songs load, or when they
+    could not, Save sends only the fields.
+  - Save goes through `LibraryActions.editPlaylist`: the fields first (a
+    retry does not send them again unless they changed since they were
+    saved), then, only when the order differs from the loaded one, the whole
+    order once through the core's `Library.reorderPlaylist`. One toast tells
+    the outcome: `playlist.form.edit.toast.success` closes the form;
+    `playlist.form.edit.toast.error` (fields), `playlist.form.changed` (the
+    playlist changed elsewhere: the core writes nothing and the songs
+    reload) and `playlist.reorder.toast.error` (any other order failure)
+    keep it open. Pages reload on `LibraryChange.Playlists`.
 - `ui/settings/`: `SettingsScreen` shows the grouped settings categories, or the
   page `SettingsRoute.page` names (`SettingsCategory`: general, appearance,
   audio, lyrics, server, storage, cross-device, and companion in its own
@@ -339,8 +388,12 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   the device and is the app's only caller of `AudioCacheService`: the user's
   downloads of songs, albums, playlists, and artists (the songs are written to
   the unified library first so they can be listed offline, and a downloaded song brings its
-  lyrics and cover along); smart downloads for favorite songs, playlists,
-  albums, and artists. The rules run when settings, favorites, the library,
+  lyrics and cover along). A downloaded playlist downloads the songs added to
+  it later (`followPlaylistAdditions`); deleting it drops its download note
+  (`forgetPlaylistDownload`). Downloads do not record which collection asked
+  for them, so songs removed from a downloaded playlist, or left by a deleted
+  one, stay as the user's downloads. Smart downloads cover favorite songs,
+  playlists, albums, and artists. The rules run when settings, favorites, the library,
   or connectivity changes. Enabled rules defer downloads on metered
   connections. The manager also applies the playback-cache
   and image quotas of `AppSettings.cache`; marking cached songs the synced
@@ -366,7 +419,8 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
 - `actions/LibraryActions` (`AppGraph.actions`) holds the library operations
   shared by menus, cards, and pages: resolving the songs of an
   album/artist/playlist for play / play next / add to queue, starring,
-  playlist and radio edits with their toasts, and pinning to the home page.
+  playlist and radio edits with their toasts (a downloaded playlist follows
+  its edits through `OfflineManager`), and pinning to the home page.
   Starring is optimistic (`LibraryRepository.setStarred` keeps an override
   until the server answers).
 - `ui/overlays/`: context menus, forms, and confirmations are not owned by

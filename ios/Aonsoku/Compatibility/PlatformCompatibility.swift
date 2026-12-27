@@ -587,6 +587,7 @@ struct AppPageScroll<Content: View>: View {
                 .padding(.bottom, MacPlayerBarPlacement.pageRoom)
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .appHideHorizontalScrollIndicators()
         #else
         ScrollView {
             content
@@ -601,6 +602,44 @@ extension EnvironmentValues {
     @Entry var appRowsSelectable = false
     @Entry var appListHorizontalInset: CGFloat = 0
 }
+
+extension View {
+    /// Hides every horizontal AppKit scroller hosted by the current page.
+    /// SwiftUI's scrollIndicators modifier does not consistently update the
+    /// backing NSScrollView for nested horizontal shelves on macOS.
+    func appHideHorizontalScrollIndicators() -> some View {
+        #if os(macOS)
+        background(MacHorizontalScrollIndicatorHider())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct MacHorizontalScrollIndicatorHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        for delay in [0.0, 0.05, 0.2, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                let root = nsView.window?.contentView ?? nsView
+                hideHorizontalScrollers(in: root)
+            }
+        }
+    }
+
+    private func hideHorizontalScrollers(in view: NSView) {
+        if let scrollView = view as? NSScrollView {
+            scrollView.hasHorizontalScroller = false
+            scrollView.horizontalScroller = nil
+        }
+        for child in view.subviews {
+            hideHorizontalScrollers(in: child)
+        }
+    }
+}
+#endif
 
 /// The `List` of a page in the main window, with the player bar's room at its
 /// end as in `AppPageScroll`. With a selection, a Mac user selects rows with

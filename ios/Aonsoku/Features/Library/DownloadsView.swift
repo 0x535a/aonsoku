@@ -157,12 +157,14 @@ private struct DownloadedSongs: View {
     @Environment(DownloadsStore.self) private var downloads
     @Environment(Localizer.self) private var t
 
+    @State private var selection = Set<SongRowTag>()
+
     var body: some View {
         WithPerceptionTracking {
             DownloadedItems(emptyTitle: t("native.downloads.noSongs"), systemImage: "music.note") {
                 await downloads.downloadedSongs()
             } content: { songs in
-                List {
+                AppList(selection: $selection) {
                     if !songs.isEmpty {
                         PlayShuffleButtons {
                             player.play(songs, sourceName: title)
@@ -209,6 +211,10 @@ private struct DownloadedSongs: View {
                 })
             }
         }
+    }
+
+    private static func songs(_ songs: [Song], at tags: Set<SongRowTag>) -> [Song] {
+        tags.map(\.position).sorted().compactMap { songs.indices.contains($0) ? songs[$0] : nil }
     }
 
     private var title: String {

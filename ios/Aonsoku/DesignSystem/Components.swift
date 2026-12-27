@@ -322,6 +322,9 @@ struct AlbumTile: View {
     let album: Album
     var caption: Caption = .artist
 
+    @Environment(PlayerStore.self) private var player
+    @Environment(Localizer.self) private var t
+
     var body: some View {
         WithPerceptionTracking {
             AppNavigationLink(route: .album(album)) {
@@ -435,6 +438,7 @@ struct AlbumRow: View {
 struct PlaylistTile: View {
     let playlist: Playlist
 
+    @Environment(PlayerStore.self) private var player
     @Environment(Localizer.self) private var t
 
     var body: some View {
@@ -483,11 +487,17 @@ struct PlaylistTile: View {
 struct ArtistTile: View {
     let artist: Artist
 
+    @Environment(PlayerStore.self) private var player
+    @Environment(Localizer.self) private var t
+
     var body: some View {
         WithPerceptionTracking {
             AppNavigationLink(route: .artist(id: artist.id, name: artist.name)) {
                 VStack(spacing: 8) {
                     ArtworkImage(id: artist.coverArt, isCircular: true, placeholder: "music.mic")
+                        .appHoverPlayButton(label: t("options.play")) {
+                            Task { await player.playArtist(id: artist.id, name: artist.name) }
+                        }
                     Text(artist.name)
                         .font(.tileTitle)
                         .foregroundStyle(Color.primary)
@@ -678,6 +688,8 @@ struct SongRow: View {
     @Environment(\.backgroundProminence) private var backgroundProminence
     #endif
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.appRowsSelectable) private var rowsSelectable
+    @State private var isHovered = false
 
     var body: some View {
         WithPerceptionTracking {

@@ -15,6 +15,7 @@ struct SearchView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(Router.self) private var router
+    @Environment(PlayerStore.self) private var player
     @Environment(NetworkMonitor.self) private var network
     @Environment(Localizer.self) private var t
     @Environment(PadNavigationChromeState.self) private var padChrome: PadNavigationChromeState?
@@ -102,7 +103,7 @@ struct SearchView: View {
     }
 
     private var resultsList: some View {
-        List {
+        AppList(selection: $selection) {
             if let results {
                 // Artists first, as in Apple Music: a name usually means
                 // the artist.
@@ -226,6 +227,21 @@ struct SearchView: View {
         // In line with the search field and the rows' covers.
         .pageMargins()
         #endif
+    }
+
+    private func selectedSongs(_ tags: Set<SongRowTag>) -> [Song] {
+        let songs = results?.songs ?? []
+        return tags.map(\.position).sorted().compactMap { songs.indices.contains($0) ? songs[$0] : nil }
+    }
+
+    /// One song plays on its own, as a tap does; several play together.
+    private func playSelection(_ tags: Set<SongRowTag>) {
+        let songs = selectedSongs(tags)
+        if songs.count == 1, let song = songs.first {
+            player.play(song: song)
+        } else if !songs.isEmpty {
+            player.play(songs)
+        }
     }
 
     private func search() async {

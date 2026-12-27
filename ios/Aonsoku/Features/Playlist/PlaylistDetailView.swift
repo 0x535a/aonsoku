@@ -129,7 +129,7 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            List {
+            AppList(selection: $selection) {
                 if let playlist {
                     header(playlist)
                         .onGeometryChange(for: CGFloat.self) { proxy in

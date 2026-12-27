@@ -478,12 +478,6 @@ Synced lyrics use per-line position and scale springs, distance blur, a 35% view
   Album, artist and
   playlist detail bars show only navigation controls in both modes and keep the
   toolbar color scheme matched to the header.
-- **Home scroll on iPad.** On iOS 26+ at regular width in top-bar mode, the
-  Home root tracks continuous scroll distance (`homeScrollOffset`, clamped over
-  `0...80pt`) and translates and fades the top tab bar and Home navigation bar
-  together (fading out over `64pt`) while keeping the navigation bar in layout.
-  Leaving the Home root, opening the sidebar or entering compact width restores
-  both bars.
 - **Mini player**: the system bottom accessory contains only a
   layout marker; its native glass host is hidden. Its inline/expanded
   presentation-layer geometry, sampled by a passive `UIUpdateLink`
@@ -576,7 +570,10 @@ Synced lyrics use per-line position and scale springs, distance blur, a 35% view
   moves and resizes between the native accessory destination and
   layout-only slots in the main page, lyrics and queue headers. It keeps the
   same large-resolution image through every transition, including
-  paused scaling and dismissal. In regular-width landscape windows at least
+  paused scaling and dismissal. An iPhone turns to landscape only while the
+  full-screen player is open. There, and in low, wide iPad windows, the cover
+  stays large on the left while the title, controls, lyrics and queue change
+  beside it. In other regular-width landscape windows at least
   900pt wide, the cover, song title and playback controls keep their sizes and
   slide together from the center into the left column. The grabber stays
   centered, with audio output and devices at bottom left and Lyrics and Queue
@@ -752,6 +749,17 @@ hash in `AonsokuBuildHash`, and publishes an unsigned `Aonsoku-unsigned.ipa`. Ta
 releases call that workflow and attach a versioned unsigned iOS IPA to the
 GitHub release. Release versioning updates `MARKETING_VERSION` in the native
 Xcode project; Capacitor versioning remains Android-only.
+
+`.github/workflows/testflight-ios.yml` uploads a signed build to TestFlight for
+internal testers. The nightly workflow calls it when `main` has new commits,
+the release workflow calls it for every `v*` tag, and it can be run by hand.
+The build number is the UTC time (`YYYYMMDDHHMM`) unless one is given. The
+archive is built unsigned, then signed ad hoc with its entitlements, because
+the export reads them from the archived signatures. Xcode signs the export with
+a cloud-managed distribution certificate, so the App Store Connect team key in
+the `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8_B64` secrets must have the
+Admin role; a lesser role fails with "Cloud signing permission error". The Mac
+DMG's Developer ID signing uses the same key.
 
 ### Observation compatibility
 

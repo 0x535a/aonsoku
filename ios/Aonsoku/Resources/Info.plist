@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>SZ Music</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>AonsokuBuildHash</key>
 	<string>$(AONSOKU_BUILD_HASH)</string>
 	<key>CFBundleLocalizations</key>

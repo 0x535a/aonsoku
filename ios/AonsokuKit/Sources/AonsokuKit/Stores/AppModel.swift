@@ -40,6 +40,7 @@ public final class AppModel {
     @PerceptionIgnored public let radios: RadioStore
     @PerceptionIgnored public let history: ListeningHistoryStore
     @PerceptionIgnored public let player: PlayerStore
+    @PerceptionIgnored public let appleHandoff: AppleHandoffService
     @PerceptionIgnored public let lyrics: LyricsStore
     @PerceptionIgnored public let downloads: DownloadsStore
     @PerceptionIgnored public let coordination: CoordinationStore
@@ -149,6 +150,14 @@ public final class AppModel {
             settings: settings,
             authentication: services.authentication
         )
+        appleHandoff = AppleHandoffService()
+        appleHandoff.exportState = { [weak player] in
+            try await player?.exportAppleHandoffState()
+        }
+        appleHandoff.importState = { [weak player] state in
+            guard let player else { throw CarPlayError.unavailable }
+            try await player.restoreAppleHandoff(state)
+        }
         lyrics = LyricsStore(
             library: services.library,
             settings: settings,
@@ -234,6 +243,7 @@ public final class AppModel {
         desktopMigration.onFinished = { [weak self] in
             self?.scheduleSmartDownloads(refreshFavorites: false)
         }
+        appleHandoff.isReady = { [weak self] in self?.isActive == true }
     }
 
     // MARK: Lifecycle
@@ -428,6 +438,7 @@ public final class AppModel {
         smartDownloadsGeneration &+= 1
         smartDownloadsNeedFavoritesReload = false
         smartDownloadsReady = false
+        appleHandoff.stop()
         resetAccountPlayer()
         downloads.stop()
         sync.stop()
@@ -506,6 +517,7 @@ public final class AppModel {
         shuffleExclusions.start()
         history.start()
         player.start()
+        appleHandoff.start()
         applyShuffleSkip()
         observePlayback()
         keepCopiesInHistory()

@@ -34,6 +34,10 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.realtvop.aonsoku.player</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SZ Music uses your local network to reach music servers.</string>
 	<key>UTExportedTypeDeclarations</key>

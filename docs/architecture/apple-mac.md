@@ -231,9 +231,14 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   button on hover (`appHoverPlayButton`), and
   horizontal shelves and Home's featured carousel get hover paging buttons
   (`appShelfPaging`, `AppCarousel`), since a mouse wheel scrolls only vertically;
-  the carousel does not advance by itself while the pointer is over it. Shelves do not snap on a Mac (`appShelfSnapping`):
+  the carousel does not advance by itself while the pointer is over it. A shelf's
+  buttons are centered on its covers, which its tiles report with
+  `appShelfCoverTile`, not on the captions too. Shelves do not snap on a Mac (`appShelfSnapping`):
   in macOS 27 one inside a `List` that snaps and was paged by code crashes when its
   page goes away.
+  Horizontal scroll views hide their indicators with `.scrollIndicators(.never)`:
+  with `.hidden` a Mac still shows them while a mouse is connected, and they take
+  height from the row.
   Pages have no pull to refresh on a Mac (`appRefreshable`): the refresh
   action reaches every scroll view under the page, so a horizontal shelf
   inside one took vertical scrolling and a pull to refresh of its own.
@@ -333,7 +338,8 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   two Liquid Glass capsules (`MacGlassView`) 12 points from the bottom
   corners, 44 tall with 36-point buttons inside: AirPlay
   (`LabeledRoutePickerView`, gone while a remote plays) and Devices on the
-  left, Lyrics and Queue on the right, whose open page lights its circle
+  left, Floating Lyrics, Lyrics and Queue on the right, whose open page or
+  window lights its circle
   white. Its buttons
   press as the SwiftUI ones did (`MacPlayerButton.Feedback`): the transport
   and mode buttons light a circle and shrink, Favorite, More, Lyrics, Queue
@@ -381,13 +387,31 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   alive while hidden; queue changes reach it on a later turn of the main queue,
   never inside its own callbacks, and wait while a drag or a menu runs, since
   AppKit reports those as reentrant table operations.
+  Floating lyrics (`Mac/Player/MacFloatingLyrics`, one for the app, owned by
+  `MacAppDelegate`) are a borderless, resizable panel over every app, space
+  and full-screen window. It opens from the full player's right capsule, the
+  song's menu or View ▸ Show Floating Lyrics, takes clicks without activating
+  the app and keeps its frame (`AonsokuFloatingLyrics`), but does not reopen
+  at launch. `MacFloatingLyricsLayout` is pure and picks the layout from the
+  window's size alone: a strip under 104 points high (the line, with
+  Previous, Play and Next beside it from 460 points wide and under the
+  pointer below that), a card under 300 (cover, line, translation or next
+  line, scrubber from 176), and above that the full `MacLyricsPanel` with
+  the scrubber, transport and, from 460 high, the volume: in one column, or
+  beside the cover when the window is at least 640 wide and wider than high.
+  `MacFloatingLyricsView` places the player's own views by it; its lines come
+  from `FloatingLyricsTracker` (apple-ui.md). Close and Open Now Playing show
+  while the pointer is over the window; dragging it where there is no control
+  moves it. It is a window of its own, so it has its own
+  `MacPlayerArtworkView`. The Dock icon still reopens a closed main window
+  while only the floating lyrics show.
   The menu bar is AppKit (`Mac/App/MacMainMenu`, installed by
   `MacAppDelegate`): the app menu (About, Settings… ⌘,, Services, Hide, Quit),
   File (New Playlist ⌘N; Sync Now, and Cancel while a sync runs; Close), Edit (the text commands), View (Home ⌘1,
   Library ⌘2 for the first library row the sidebar shows, Search… ⌘F, which
   opens Search and focuses its field; Back ⌘[ and Forward ⌘]; Show/Hide
   Sidebar ⌥⌘S; Show/Hide Now
-  Playing ⌃⌘I, Lyrics ⌥⌘L, Queue ⌥⌘U; Enter Full Screen ⌃⌘F), Playback
+  Playing ⌃⌘I, Lyrics ⌥⌘L, Queue ⌥⌘U, Floating Lyrics ⇧⌘L; Enter Full Screen ⌃⌘F), Playback
   (Play/Pause Space, Next ⌘→, Previous ⌘←, ten seconds on or back ⌥⌘→/⌥⌘←,
   volume ⌘↑/⌘↓ by a tenth, Shuffle ⌘S, Repeat off/all/one through
   `PlayerStore.setRepeatMode` with a hidden ⌘R item stepping through the
@@ -396,7 +420,8 @@ The native Mac app: same project and shared screens as iOS, plus Mac-only shell,
   Front) and Help (SZ Music on GitHub). This layout and these shortcuts are the
   one menu bar of every client that has one: the iPad (`iOS/App/AppCommands`)
   and the Electron app on macOS (`electron/main/core/menu.ts`) lay out the
-  same menus; ⌘S and ⌘R match the web's player hotkeys. The app's items are titled through
+  same menus, but for Floating Lyrics, which Electron lacks; ⌘S and ⌘R match
+  the web's player hotkeys. The app's items are titled through
   the Localizer and retitled when the language changes; the system's keep the
   system's titles (`MacSystemMenuText`). AppKit asks `validateMenuItem(_:)` as
   a menu opens and before a key equivalent acts, so titles, check marks and

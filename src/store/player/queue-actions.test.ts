@@ -274,7 +274,7 @@ describe("queue actions", () => {
     ]);
   });
 
-  it("requests confirmation before discarding remaining manual songs", () => {
+  it("replaces remaining manual songs immediately without confirmation", () => {
     const state = makeState();
     state.playerState.isPlaying = true;
     state.songlist.userQueue.songs = [makeSong("manual")];
@@ -290,12 +290,9 @@ describe("queue actions", () => {
       albumId: "album-2",
     });
 
-    expect(state.songlist.contextQueue.songs[0]?.id).toBe("a");
-    expect(usePlaybackReplacementStore.getState().request).toMatchObject({
-      kind: "songList",
-      songs: [{ id: "replacement" }],
-      sourceId: { albumId: "album-2" },
-    });
+    expect(usePlaybackReplacementStore.getState().request).toBeNull();
+    expect(state.songlist.contextQueue.songs[0]?.id).toBe("replacement");
+    expect(state.songlist.userQueue.songs).toEqual([]);
   });
 
   it("replaces the context queue after confirmation", () => {
@@ -327,7 +324,7 @@ describe("queue actions", () => {
     expect(state.songlist.userQueue.songs).toEqual([]);
   });
 
-  it("requests confirmation before replacing the queue with one song", () => {
+  it("replaces the queue with one song immediately without confirmation", () => {
     const state = makeState();
     state.playerState.isPlaying = true;
     state.songlist.userQueue.songs = [makeSong("manual")];
@@ -342,11 +339,9 @@ describe("queue actions", () => {
 
     actions.playSong?.(makeSong("replacement"));
 
-    expect(state.songlist.contextQueue.songs[0]?.id).toBe("a");
-    expect(usePlaybackReplacementStore.getState().request).toMatchObject({
-      kind: "song",
-      song: { id: "replacement" },
-    });
+    expect(usePlaybackReplacementStore.getState().request).toBeNull();
+    expect(state.songlist.contextQueue.songs[0]?.id).toBe("replacement");
+    expect(state.songlist.userQueue.songs).toEqual([]);
   });
 
   it("replaces and starts a new context queue without confirmation when paused", () => {
@@ -424,7 +419,7 @@ describe.each(["web", "native"])(
     });
 
     it.each(["song", "list", "shuffle"])(
-      "protects a manual-only queue before %s playback",
+      "replaces a manual-only queue immediately on %s playback",
       (intent) => {
         const { state, actions } = setup();
         state.playerState.isPlaying = true;
@@ -437,10 +432,15 @@ describe.each(["web", "native"])(
         state.songlist.isInUserQueue = true;
         if (intent === "song") actions.playSong(makeSong("b"));
         else actions.setSongList([makeSong("b")], 0, intent === "shuffle");
-        expect(usePlaybackReplacementStore.getState().open).toBe(true);
-        expect(state.songlist.userQueue.songs).toHaveLength(2);
-        expect(mocks.nativeController.setSongList).not.toHaveBeenCalled();
-        expect(mocks.nativeController.playSong).not.toHaveBeenCalled();
+        expect(usePlaybackReplacementStore.getState().open).toBe(false);
+        if (mocks.useNative) {
+          if (intent === "song")
+            expect(mocks.nativeController.playSong).toHaveBeenCalled();
+          else expect(mocks.nativeController.setSongList).toHaveBeenCalled();
+        } else {
+          expect(state.songlist.contextQueue.songs[0]?.id).toBe("b");
+          expect(state.songlist.userQueue.songs).toEqual([]);
+        }
       },
     );
 
@@ -470,12 +470,12 @@ describe.each(["web", "native"])(
       },
     );
 
-    it("protects manual songs when the same song is selected from a different context", () => {
+    it("replaces manual songs immediately when the same song is selected from a different context", () => {
       const { state, actions } = setup();
       state.playerState.isPlaying = true;
       state.songlist.userQueue.songs = [makeSong("manual")];
       actions.setSongList([makeSong("a")], 0, false, { albumId: "new" });
-      expect(usePlaybackReplacementStore.getState().open).toBe(true);
+      expect(usePlaybackReplacementStore.getState().open).toBe(false);
     });
 
     it("resumes the current single song while retaining manual songs and progress", () => {
@@ -499,16 +499,14 @@ describe("remote queue replacement", () => {
   });
 
   it.each(["song", "list", "shuffle"])(
-    "confirms %s replacement against the controlled queue",
+    "dispatches %s replacement immediately to the controlled queue",
     (intent) => {
       const { state, actions, remoteSend } = setup(makeSnapshot());
       state.playerState.isPlaying = false;
       if (intent === "song") actions.playSong(makeSong("b"));
       else actions.setSongList([makeSong("b")], 0, intent === "shuffle");
-      expect(usePlaybackReplacementStore.getState().request).toMatchObject({
-        targetDeviceId: "remote",
-      });
-      expect(remoteSend).not.toHaveBeenCalled();
+      expect(usePlaybackReplacementStore.getState().request).toBeNull();
+      expect(remoteSend).toHaveBeenCalled();
       expect(mocks.nativeController.setSongList).not.toHaveBeenCalled();
       expect(mocks.nativeController.playSong).not.toHaveBeenCalled();
     },

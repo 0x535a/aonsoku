@@ -272,7 +272,7 @@ public final class AppleHandoffService {
         let wasCurrent = activity != nil
         let next = activity ?? NSUserActivity(activityType: Self.activityType)
         next.isEligibleForHandoff = true
-        next.title = "Aonsoku"
+        next.title = "SZ Music"
         next.userInfo = [Self.payloadKey: data]
         activity = next
         lastPublishedData = data

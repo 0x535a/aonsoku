@@ -19,7 +19,7 @@ struct NowPlayingEntry: TimelineEntry {
     /// Shown while the widget gallery or the system lays the widget out.
     static var placeholder: NowPlayingEntry {
         var snapshot = NowPlayingWidgetSnapshot.load() ?? .empty
-        snapshot.title = snapshot.title ?? "Aonsoku"
+        snapshot.title = snapshot.title ?? "SZ Music"
         snapshot.artist = snapshot.artist ?? " "
         return NowPlayingEntry(
             date: Date(), snapshot: snapshot, artwork: nil, relevance: nil

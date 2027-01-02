@@ -218,7 +218,9 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   Album info, artist info, top songs and the server version (about dialog)
   come from the core's Subsonic RPCs; `data/api` only keeps `ApiException`
   and the lenient `SubsonicJson` for stored media models. `NetworkMonitor` uses the core's authenticated
-  ping, and `LibrarySyncCoordinator` applies metered policy and the throttled
+  ping: after a request failed at the transport level, when the network
+  changes, and every 15 seconds while the server cannot be reached and the app
+  is on screen. `LibrarySyncCoordinator` applies metered policy and the throttled
   foreground incremental sync.
 - `data/image/`: artwork is loaded by Coil through `CoverArtFetcher`, which
   resolves `CoverArt`/`AvatarArt` models to files in the native image cache
@@ -280,7 +282,15 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   stream URL, position, shuffle, repeat and source; never radio or a
   Companion preview), which `restoreDisplay` shows paused before the core
   starts; commands sent to it run once the core playback has started, and
-  account shutdown deletes it. It also projects the
+  account shutdown deletes it. While the server cannot be reached
+  (`NetworkMonitor.isOnline`), `isSongAvailable` holds only for songs in
+  `OfflineManager.cached`, Companion previews and a controlled device's queue:
+  song rows dim the others (`rememberSongAvailable`) and refuse them with a
+  toast (`refuseUnavailable`), and a list starts at its first kept song.
+  The controller tells the core with `Playback.setServerReachable`, with the IDs
+  of the legacy audio files, and takes over `PlaybackState.serverReachable`;
+  the core does the skipping, which the controller announces when
+  `offlineSkips` grows. It also projects the
   remote device into those same flows while preserving this device's state
   in `local`.
 - `ui/`: `AonsokuApp` is the root composable (theme, strings, session gate,
@@ -350,6 +360,17 @@ App module layout (`android/app/src/main/java/github/realtvop/aonsoku/`):
   moves, `MiniPlayer` draws nothing itself but records its content for the
   surface. Without a mini player (nothing loaded any more, keyboard open) the
   player slides from below the screen instead.
+  A sideways swipe changes the song as on iOS (`TrackSwipe.kt`): on the whole
+  mini player, and in the full player on Playing and, where two columns show
+  one cover for all tabs, on that cover and the song's name. Only the name
+  moves (`TrackPager`, with the names of the neighbors beside it); the cover
+  and the controls stay. Dragged left it plays `PlayerState.nextSong`, right
+  the context song at `previousContextIndex`, never `Playback.previous`, which
+  starts a song over after a few seconds; with no song there it gives way
+  only a little. `TrackSwipeState` keeps the names as they were when the swipe
+  began until the screen has the new song, and then puts them back without the
+  usual fade (`landings`). A drag the system's back gesture takes over changes
+  nothing.
   `PlayerTabMotion` moves between the tabs, driven by one seekable transition,
   so that a back gesture previews it. The same cover flies between the large
   artwork and the current song's row. The parts of a tab move by themselves:

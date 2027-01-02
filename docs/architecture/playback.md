@@ -84,6 +84,12 @@ keeps the metadata's duration while libmpv reports only what has arrived, and
 emits `interrupted`, on which `NativeAudioService` resolves the source again
 (the cache may hold the song by then) and reloads it within the same playback
 generation, so the queue and the scrobble go on.
+A song's stream that fails, also before it has opened, is `interrupted` with an
+`error`: the service then waits 1 and later 3 seconds (`#pendingReload`) before
+each of the two reloads, as the core does. Only after them does it report
+`failed` and `error`, on which the renderer shows a toast and never retries by
+itself; Play, or the server becoming reachable again, loads the song again where
+it stopped.
 
 On Web, Chromium and WebKit seek in a stream without a length by waiting for
 the audio there, so stream URLs never ask for an estimated length. WebKit
@@ -94,8 +100,34 @@ ends the song or loads it again. A reload of the same URL gets a `_r` query
 mark in `WebAudioPlaybackBackend`, because WebKit answers a repeated address
 with the part it kept. `PlaybackSession` retries a failed load up to five
 times, at the position it stopped, and starts the count over only after 10s of
-playback. Once it gives up, the shown progress stays, and Play loads the song
-there again, as `NativeAudioService` does on Electron.
+playback. Browsers report a stream that never opened as `SRC_NOT_SUPPORTED`, so
+that counts as a failed load too; with ReplayGain on, whose CORS request a
+server may refuse, `checkServerReachability` tells the two apart. Once it gives
+up, or a stream stays silent through its reloads, a toast says so, playback
+stops, the shown progress stays, and Play loads the song there again, as
+`NativeAudioService` does on Electron. While the server is unreachable playback
+waits instead of retrying; `use-network-status.ts` asks the server again every
+15 seconds, and its return loads the song.
+
+While the server cannot be reached, a song without a copy on this device cannot
+be played, on every stack. Its rows are dimmed and a press only says so, a list
+with no kept song at all does not start, and one with some starts at the first
+of them. A playing queue goes on with its next kept song in playing order, with
+one toast per outage; repeat-one stays on its song, and so does a queue with no
+kept song left, which plays on once the server is back. The queue keeps the
+passed songs. None of this applies while another device is controlled, which
+has its own copies and connection, to radio, or to Companion previews. The core
+does it for Android and Apple (`unified-core.md`, `upcomingEntries`). On Web,
+`useIsSongAvailable`/`refuseUnavailableSong` serve the rows,
+`src/store/player/offline-queue.ts` the store's actions, and
+`OfflinePlaybackObserver` skips once the current song waits for audio; it also
+asks for the server 5 seconds into a wait. On Electron `NativeAudioService` does
+it before a queued song loads, when a stream fails and 5 seconds into a wait,
+asking for the server itself (`isServerReachable`) and looking in its own audio
+files; a skip sends `queue-edit`, so that the renderer reads the whole queue.
+`setServerReachable` and the events `serverUnreachable` and `offlineSkip` keep
+both processes in step. An address that takes more than 6
+seconds to answer a probe counts as unreachable.
 
 Key files:
 

@@ -99,8 +99,8 @@ nonisolated struct NowPlayingWidgetStrings: Codable, Equatable, Sendable {
         recentlyPlayed: "Recently Played",
         play: "Play",
         pause: "Pause",
-        emptyTitle: "Aonsoku",
-        emptyMessage: "Open Aonsoku to start playing",
+        emptyTitle: "SZ Music",
+        emptyMessage: "Open SZ Music to start playing",
         widgetName: "Now Playing",
         widgetDescription: "Shows the song you played last and plays or pauses it."
     )

@@ -33,6 +33,9 @@ differs, what it adds, and what can only be checked on a device.
   removal, and confirmation before queued songs are replaced.
 - **Offline**: downloads of songs, albums, playlists, and artists; smart
   downloads; quotas; the cache manager; sync status.
+- **Server unreachable**: songs that are not kept on the device are dimmed and
+  do not start, and the queue goes on with the next kept song, until the server
+  answers again.
 - **Settings**: server, appearance, language, player and audio, content,
   offline experience, cross-device, privacy and security.
 - **Cross-device**: registration, the device list, remote control, and
@@ -80,6 +83,8 @@ cross-device use.
 - Tapping the playback notification or the system's media controls opens the
   full player.
 - The full player follows the predictive back gesture.
+- A sideways swipe over the mini player, or over the cover and the song's name in
+  the full player, changes the song, as on iOS.
 - Album and playlist pages zoom out of the tapped artwork and back into it, with
   the predictive back gesture too, as on iOS.
 - Other pages open and close like Android's own activities, and the predictive
@@ -102,6 +107,9 @@ cross-device use.
 - The full player in two columns on a phone on its side: opening and closing
   the lyrics and the queue, turning the phone with either open, and the cover
   flying to and from the mini player.
+- Swiping between songs in both players: against pulling the player open or down
+  and the back gesture at the screen's edge, at the ends of the queue, with
+  manually queued songs, and while another device is controlled.
 - Scrolling and lyric blur performance (blur needs Android 12 or later).
 - Waiting for audio on a slow connection: Pause in both players, Pause in
   the notification up to Android 12 and the system's loading spinner in the
@@ -118,5 +126,7 @@ cross-device use.
   core, a saved cross-device registration is imported once, and radio, the
   notification and the lock screen controls still work for songs, radio and a
   controlled device.
+- Losing the server while a song streams and while a list is open, with and
+  without kept songs in the queue, and its return without a network change.
 - Cross-device playback with a coordination server and a second client.
 - A release build, which is shrunk with R8.

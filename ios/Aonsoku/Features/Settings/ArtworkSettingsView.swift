@@ -32,9 +32,6 @@ struct ArtworkSettingsView: View {
         WithPerceptionTracking {
             ThemedForm {
                 Section {
-                    Toggle(t("fullscreen.dynamicArtwork"), isOn: Binding(
-                        get: { ArtworkPreferences.fullscreenEnabled },
-                        set: { ArtworkPreferences.fullscreenEnabled = $0; refresh() }))
                     if snapshot["supported"] as? Bool == true {
                         Toggle(t(prefix + "immersive"), isOn: bool("immersiveEnabled"))
                     } else { Text(t(prefix + "unsupported")).font(.footnote) }

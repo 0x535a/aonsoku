@@ -2,13 +2,15 @@ import AonsokuKit
 import AppKit
 import OSLog
 
-/// Window identifiers of the main, About and Native Player Debug windows,
+/// Window identifiers of the main, About, Native Player Debug and floating
+/// lyrics windows,
 /// shared by the window controllers and the DEBUG snapshot driver.
 enum MacWindowID {
     static let main = "main"
     static let settings = "settings"
     static let about = "about"
     static let debug = "debug"
+    static let floatingLyrics = "floatingLyrics"
 }
 
 /// The macOS entry point: an AppKit application over the same `AppModel`
@@ -25,6 +27,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     private(set) var context: AppContext!
     private(set) var presentation: NowPlayingState!
+    private(set) var floatingLyrics: MacFloatingLyrics!
     private var mainMenu: MacMainMenu?
     private var toasts: MacToastPresenter?
     private var mainWindowController: MacMainWindowController?
@@ -66,6 +69,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             NSLog("[MacHandoff] onRestored presentNowPlaying completed nowPlayingAfter=%@", String(after))
         }
         presentation = NowPlayingState()
+        floatingLyrics = MacFloatingLyrics(context: context)
         ThemeRuntime.shared.bind(to: app.settings)
         router.settingsWindowOpener = { [weak self] in self?.showSettings() }
         router.aboutWindowOpener = { [weak self] in self?.showAbout() }
@@ -167,7 +171,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag else { return true }
+        // The floating lyrics alone are no window to come back to.
+        let hasWindow = sender.windows.contains { $0.isVisible && !($0 is NSPanel) }
+        guard !flag || (floatingLyrics.isOpen && !hasWindow) else { return true }
         showMainWindow()
         return false
     }

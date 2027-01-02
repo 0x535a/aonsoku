@@ -1,6 +1,3 @@
-import { AonsokuNativePreferences } from "@aonsoku/capacitor-native/preferences";
-import { Capacitor } from "@capacitor/core";
-import { getRuntime } from "@/utils/capabilities";
 import type {
   DynamicCoverCapabilities,
   DynamicCoverHandle,
@@ -13,50 +10,12 @@ export type * from "./types";
 
 declare global {
   interface Window {
-    /** Optional host implementation alongside the built-in native providers. */
+    /** Optional host implementation. No video producer ships with this renderer. */
     aonsokuDynamicCover?: DynamicCoverProvider;
   }
 }
 
-interface IOSDynamicCoverBridge {
-  registerDynamicCoverDemand(
-    request: Pick<DynamicCoverRequest, "coverArtId" | "mode">,
-  ): Promise<{ demandId: string }>;
-  releaseDynamicCoverDemand(request: { demandId: string }): Promise<void>;
-  getDynamicCoverCapabilities(): Promise<DynamicCoverCapabilities>;
-  acquireDynamicCover(
-    request: DynamicCoverRequest,
-  ): Promise<DynamicCoverResult>;
-  releaseDynamicCover(request: { leaseId: string }): Promise<void>;
-}
-
-const iosBridge = AonsokuNativePreferences as unknown as IOSDynamicCoverBridge;
-const iosProvider: DynamicCoverProvider = {
-  getCapabilities: () => iosBridge.getDynamicCoverCapabilities(),
-  async acquire(request) {
-    const result = await iosBridge.acquireDynamicCover(request);
-    if (result.status !== "ready") return result;
-    try {
-      return { ...result, src: Capacitor.convertFileSrc(result.src) };
-    } catch (error) {
-      await iosBridge.releaseDynamicCover({ leaseId: result.leaseId });
-      throw error;
-    }
-  },
-  release: (leaseId) => iosBridge.releaseDynamicCover({ leaseId }),
-  registerDemand: (request) => iosBridge.registerDynamicCoverDemand(request),
-  releaseDemand: (demandId) =>
-    iosBridge.releaseDynamicCoverDemand({ demandId }),
-};
-
 function provider(): DynamicCoverProvider | undefined {
-  const runtime = getRuntime();
-  if (
-    runtime === "capacitor-ios" &&
-    Capacitor.isPluginAvailable("AonsokuNativePreferences")
-  ) {
-    return iosProvider;
-  }
   return typeof window === "undefined" ? undefined : window.aonsokuDynamicCover;
 }
 

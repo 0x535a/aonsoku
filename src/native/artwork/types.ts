@@ -40,7 +40,7 @@ export type DynamicCoverResult =
       motionAllowed?: boolean;
     };
 
-/** Optional host contract shared by native producers and installed providers. */
+/** Optional host contract; the shared renderer does not ship a video producer. */
 export interface DynamicCoverProvider {
   getCapabilities(): Promise<DynamicCoverCapabilities>;
   acquire(request: DynamicCoverRequest): Promise<DynamicCoverResult>;

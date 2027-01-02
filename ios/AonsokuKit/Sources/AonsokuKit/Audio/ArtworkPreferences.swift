@@ -36,18 +36,4 @@ public enum ArtworkPreferences {
     public static func clearVideos(_ completion: @escaping (Int, Int) -> Void) {
         LockScreenArtworkStore.shared.clearVideos(kind: "all", completion: completion)
     }
-    public static var fullscreenEnabled: Bool {
-        get { PreferencesManager.shared.getBool("native-dynamic-artwork") ?? false }
-        set {
-            PreferencesManager.shared.setValue("native-dynamic-artwork", value: String(newValue))
-            NotificationCenter.default.post(name: .aonsokuDynamicArtworkChanged, object: nil)
-        }
-    }
-}
-
-/// Retains the generated file while AVPlayer uses it, protecting it from eviction.
-public final class DynamicArtworkLease {
-    public let url: URL
-    private let asset: LockScreenArtworkAsset
-    init(url: URL, asset: LockScreenArtworkAsset) { self.url = url; self.asset = asset }
 }

@@ -552,7 +552,9 @@ struct Shelf<Item: Identifiable, Tile: View>: View {
                     ForEach(items) { item in
                         WithPerceptionTracking {
                             if let tileWidth {
-                                tile(item).frame(width: tileWidth)
+                                tile(item)
+                                    .frame(width: tileWidth)
+                                    .appShelfCoverTile()
                             } else {
                                 tile(item)
                                     .appContainerRelativeFrame(
@@ -561,6 +563,7 @@ struct Shelf<Item: Identifiable, Tile: View>: View {
                                         span: isRegular ? 2 : compactSpan,
                                         spacing: Layout.shelfSpacing
                                     )
+                                    .appShelfCoverTile()
                             }
                         }
                     }
@@ -568,9 +571,10 @@ struct Shelf<Item: Identifiable, Tile: View>: View {
                 .appScrollTargetLayout()
             }
             .appShelfSnapping()
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .appScrollClipDisabled()
             .appHorizontalScrollMargins(Layout.margin(sizeClass) - listInset)
+            .appShelfPaging()
         }
     }
 }
@@ -853,7 +857,7 @@ struct SongRow: View {
 
     private var rowContent: some View {
         columns
-            .opacity(source?.isPlayable == false ? 0.5 : 1)
+            .opacity(source?.isPlayable == false || !player.isSongAvailable(song.id) ? 0.5 : 1)
     }
 
     @ViewBuilder
@@ -1615,15 +1619,16 @@ private struct LoadStates<Empty: View>: View {
     }
 }
 
-/// A capsule over the content that says the app is offline.
+/// A capsule over the content that says the app is offline, or that the
+/// server does not answer.
 struct OfflineBanner: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(Localizer.self) private var t
 
     var body: some View {
         WithPerceptionTracking {
-            if !network.isOnline {
-                Label(t("offline.mode"), systemImage: "wifi.slash")
+            if !network.canReachServer {
+                Label(t(network.isOnline ? "offline.disconnected" : "offline.mode"), systemImage: "wifi.slash")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -1653,7 +1658,7 @@ private struct OfflineBannerModifier: ViewModifier {
                     OfflineBanner()
                         .frame(maxWidth: .infinity)
                 }
-                .animation(.smooth, value: network.isOnline)
+                .animation(.smooth, value: network.canReachServer)
         }
     }
 }

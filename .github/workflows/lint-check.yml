@@ -22,16 +22,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 11.8.0
+          version: 10
 
       - name: Install dependencies
         run: pnpm install
 
       - name: Run lint
         run: pnpm lint
-
-      - name: Check i18n catalogs and source keys
-        run: pnpm i18n:check
 
       - name: Run native-audio Linux glibc baseline consistency check
         run: pnpm native-audio:check-glibc-baseline

@@ -793,7 +793,7 @@ class PlaybackService : MediaSessionService(), AudioService {
     private fun buildNotification(isPlaying: Boolean = false): Notification {
         val session = mediaSession
         val metadata = session?.player?.mediaMetadata
-        val title = metadata?.title?.toString() ?: "Aonsoku"
+        val title = metadata?.title?.toString() ?: "SZ Music"
         val text = metadata?.artist?.toString() ?: "Playing"
         val subText = metadata?.albumTitle?.toString()
 
@@ -898,7 +898,7 @@ class PlaybackService : MediaSessionService(), AudioService {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.icon_transparent)
-            .setContentTitle(info?.title ?: "Aonsoku")
+            .setContentTitle(info?.title ?: "SZ Music")
             .setContentText(info?.artist)
             .setSubText(info?.album)
             .setLargeIcon(coreArtwork)

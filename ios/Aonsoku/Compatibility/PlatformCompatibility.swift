@@ -348,6 +348,7 @@ struct AppCarousel<Card: View>: View {
         pages(spacing: 0, cardPadding: margin / 2)
             .appHorizontalScrollMargins(hairline)
             .padding(.horizontal, margin / 2 - hairline)
+            .modifier(CarouselPaging(pageCount: pageCount, selection: $selection))
             .appOnScrollPhaseChange { _, phase in onScrollingChange(phase != .idle) }
         #else
         pages(spacing: margin, cardPadding: 0)
@@ -375,7 +376,7 @@ struct AppCarousel<Card: View>: View {
         .appViewAlignedScrolling()
         .scrollPosition(id: $selection)
         #endif
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.never)
         .appScrollClipDisabled()
     }
 
@@ -587,7 +588,6 @@ struct AppPageScroll<Content: View>: View {
                 .padding(.bottom, MacPlayerBarPlacement.pageRoom)
         }
         .ignoresSafeArea(.container, edges: .bottom)
-        .appHideHorizontalScrollIndicators()
         #else
         ScrollView {
             content
@@ -602,44 +602,6 @@ extension EnvironmentValues {
     @Entry var appRowsSelectable = false
     @Entry var appListHorizontalInset: CGFloat = 0
 }
-
-extension View {
-    /// Hides every horizontal AppKit scroller hosted by the current page.
-    /// SwiftUI's scrollIndicators modifier does not consistently update the
-    /// backing NSScrollView for nested horizontal shelves on macOS.
-    func appHideHorizontalScrollIndicators() -> some View {
-        #if os(macOS)
-        background(MacHorizontalScrollIndicatorHider())
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(macOS)
-private struct MacHorizontalScrollIndicatorHider: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        for delay in [0.0, 0.05, 0.2, 0.5] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                let root = nsView.window?.contentView ?? nsView
-                hideHorizontalScrollers(in: root)
-            }
-        }
-    }
-
-    private func hideHorizontalScrollers(in view: NSView) {
-        if let scrollView = view as? NSScrollView {
-            scrollView.hasHorizontalScroller = false
-            scrollView.horizontalScroller = nil
-        }
-        for child in view.subviews {
-            hideHorizontalScrollers(in: child)
-        }
-    }
-}
-#endif
 
 /// The `List` of a page in the main window, with the player bar's room at its
 /// end as in `AppPageScroll`. With a selection, a Mac user selects rows with
@@ -930,6 +892,32 @@ extension View {
         #endif
     }
 
+    /// Buttons at the ends of a horizontal shelf that scroll it by a page
+    /// while the pointer is over it: a mouse wheel scrolls only vertically
+    /// (macOS).
+    func appShelfPaging() -> some View {
+        #if os(macOS)
+        modifier(ShelfPaging())
+        #else
+        self
+        #endif
+    }
+
+    /// A tile of a shelf that begins with a square cover as wide as itself:
+    /// `appShelfPaging` centers its buttons on the covers, not on the tiles
+    /// with their captions (macOS).
+    func appShelfCoverTile() -> some View {
+        #if os(macOS)
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: ShelfCoverHeight.self, value: geometry.size.width)
+            }
+        }
+        #else
+        self
+        #endif
+    }
+
     /// The pointing hand over a link in text, such as a See All title
     /// (macOS). An iPad pointer takes the link's hover effect instead.
     func appLinkPointer() -> some View {
@@ -975,4 +963,130 @@ private struct HoverPlayButton: ViewModifier {
     }
 }
 
+/// The height of a shelf's covers; nil where its tiles have none.
+private struct ShelfCoverHeight: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = value ?? nextValue()
+    }
+}
+
+private struct ShelfPaging: ViewModifier {
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var metrics = Metrics()
+    @State private var isHovered = false
+
+    private struct Metrics: Equatable {
+        var offset: CGFloat = 0
+        var content: CGFloat = 0
+        var viewport: CGFloat = 0
+    }
+
+    @Environment(Localizer.self) private var t
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Metrics.self) { geometry in
+                Metrics(
+                    offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                    content: geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing,
+                    viewport: geometry.containerSize.width
+                )
+            } action: { _, new in
+                metrics = new
+            }
+            .overlayPreferenceValue(ShelfCoverHeight.self, alignment: .leading) { coverHeight in
+                if isHovered, metrics.offset > 1 {
+                    pageButton(-1, systemImage: "chevron.backward", label: t("navigation.back"))
+                        .modifier(CoverCentered(coverHeight: coverHeight))
+                }
+            }
+            .overlayPreferenceValue(ShelfCoverHeight.self, alignment: .trailing) { coverHeight in
+                if isHovered, metrics.offset < metrics.content - metrics.viewport - 1 {
+                    pageButton(1, systemImage: "chevron.forward", label: t("native.mac.navigation.forward"))
+                        .modifier(CoverCentered(coverHeight: coverHeight))
+                }
+            }
+            .onHover { isHovered = $0 }
+    }
+
+    private func pageButton(_ direction: CGFloat, systemImage: String, label: String) -> some View {
+        PageButton(systemImage: systemImage, label: label) {
+            let maximum = max(metrics.content - metrics.viewport, 0)
+            let target = min(max(metrics.offset + direction * metrics.viewport * 0.85, 0), maximum)
+            withAnimation(.smooth(duration: 0.4)) {
+                position.scrollTo(x: target)
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+}
+
+/// Centers a paging button on the covers at the top of a shelf, or on the
+/// whole shelf without them.
+private struct CoverCentered: ViewModifier {
+    let coverHeight: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: coverHeight)
+            .frame(maxHeight: .infinity, alignment: coverHeight == nil ? .center : .top)
+    }
+}
+
+/// The shelves' paging buttons, where theirs are, for a carousel: they step
+/// it a card at a time.
+private struct CarouselPaging: ViewModifier {
+    let pageCount: Int
+    @Binding var selection: Int?
+
+    @State private var isHovered = false
+
+    @Environment(Localizer.self) private var t
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .leading) {
+                if isHovered, let selection, selection > 0 {
+                    PageButton(systemImage: "chevron.backward", label: t("navigation.back")) { step(-1) }
+                        .padding(.horizontal, 6)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if isHovered, let selection, selection < pageCount - 1 {
+                    PageButton(systemImage: "chevron.forward", label: t("native.mac.navigation.forward")) { step(1) }
+                        .padding(.horizontal, 6)
+                }
+            }
+            .onHover { isHovered = $0 }
+    }
+
+    private func step(_ direction: Int) {
+        withAnimation(.smooth(duration: 0.6)) {
+            selection = min(max((selection ?? 0) + direction, 0), pageCount - 1)
+        }
+    }
+}
+
+private struct PageButton: View {
+    let systemImage: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 30, height: 30)
+                .background(.regularMaterial, in: .circle)
+                .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
 #endif

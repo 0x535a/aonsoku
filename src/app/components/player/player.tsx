@@ -15,6 +15,7 @@ import { Button } from "@/app/components/ui/button";
 import { useAudioSource } from "@/app/hooks/use-audio-source";
 import { useCoordinationReconnectOnOpen } from "@/app/hooks/use-coordination-reconnect-on-open";
 import { useNativeForegroundSync } from "@/app/hooks/use-native-foreground-sync";
+import { getNetworkStatus } from "@/app/hooks/use-network-status";
 import { usePlayHistory } from "@/app/hooks/use-play-history";
 import { usePlayerBarPull } from "@/app/hooks/use-player-bar-pull";
 import { usePlayerBreakpoint } from "@/app/hooks/use-player-breakpoint";
@@ -29,6 +30,7 @@ import {
   getAudioProgressSnapshot,
   getBufferedTime,
   type PlaybackMetadata,
+  shouldUseNativePlaybackBackend,
 } from "@/player/playback";
 import { openFullscreenPlayerWithHistory } from "@/routes/fullscreenRouter";
 import {
@@ -432,11 +434,30 @@ export function Player() {
     [setBufferedProgress],
   );
 
+  // Playback has given up: offer Play, which loads the audio again. Electron's
+  // native audio has already reported that it stopped.
+  const stopAfterError = useCallback(() => {
+    setStoreIsBuffering(false);
+    if (!shouldUseNativePlaybackBackend()) setPlayingState(false);
+  }, [setPlayingState, setStoreIsBuffering]);
+
   const handlePlaybackError = useCallback(() => {
     setBufferedProgress(0);
     setIsTransitioning(false);
-    toast.error(t("warnings.songError"));
-  }, [t, setBufferedProgress, setIsTransitioning]);
+    stopAfterError();
+    toast.error(
+      t(
+        getNetworkStatus().isOnline
+          ? "warnings.songError"
+          : "offline.disconnected",
+      ),
+    );
+  }, [t, setBufferedProgress, setIsTransitioning, stopAfterError]);
+
+  const handleRadioPlaybackError = useCallback(() => {
+    stopAfterError();
+    toast.error(t("radios.error"));
+  }, [t, stopAfterError]);
 
   const handleReplayGainError = useCallback(() => {
     toast.error(t("warnings.songError"));
@@ -599,6 +620,7 @@ export function Player() {
           onWaiting={handleAudioWaiting}
           onPlaying={handleAudioPlaying}
           onCanPlay={handleAudioCanPlay}
+          onPlaybackError={handleRadioPlaybackError}
           data-testid="player-radio-audio"
         />
       )}
